@@ -13,7 +13,7 @@ using PNCPKing.Core.Quotations;
 using PNCPKing.Infrastructure.Data;
 using PNCPKing.Infrastructure.Services;
 
-internal static class Program
+internal static partial class Program
 {
     private const int Size = 450;
     private static readonly DateTimeOffset Now = DateTimeOffset.Now;
@@ -44,7 +44,12 @@ internal static class Program
                         throw new InvalidDataException("Use a cópia do cenário gerado por seed.");
                     Measurements.Install(path);
                     SqliteFileIo.Install();
-                    for (var round = 0; round < 2; round++) await Measure(dir, path, args[0], round);
+                    for (var round = 0; round < 2; round++)
+                    {
+                        if (Environment.GetEnvironmentVariable("PNCPKING_MAIN_REPORT_BENCH") == "1")
+                            await MeasureMainPrices(dir, path, args[0], round);
+                        else await Measure(dir, path, args[0], round);
+                    }
                 }
                 app.Shutdown(0);
             }

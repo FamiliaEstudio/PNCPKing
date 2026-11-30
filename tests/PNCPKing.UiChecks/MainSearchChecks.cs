@@ -81,7 +81,7 @@ internal static partial class Program
 
             // Invalid syntax must leave results and active cursors untouched.
             SetSearchField(vm, "_queryText", "café ++ açúcar");
-            await (Task)CallSearch(vm, "SearchAsync", true, false, false)!;
+            await (Task)CallSearch(vm, "SearchAsync", true, false, false, true, true)!;
             Require(rows.Count == 100 && vm.StatusText.Contains("rejeitada"), "Critério inválido substituiu os resultados.");
             await Load();
             Require(rows.Count == 115, "Critério inválido reiniciou o cursor válido.");
@@ -209,6 +209,10 @@ internal static partial class Program
             await pending;
             proxy.BeforePage = null;
             Require(rows.Count == 0 && proxy.ReadCalls.Count == 1, "Uma sequência antiga carregou a nova pesquisa.");
+            Require(vm.MainReportItems == null && typeof(SearchVm).GetField("_searchJournal",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm) == null,
+                "A busca principal desmarcada abriu um coletor ou materializou a lista de itens.");
+            Console.WriteLine("Tracking off: no journal or item selector data source for single, compound, manual and automatic pages.");
             Console.WriteLine("Load all: same reads, bounded pages, overlap, single/compound search, uncheck, cancellation, errors and stale responses passed.");
             Console.WriteLine("Main search: passed (alternation, deduplication, identity, cancellation, invalidation, stale responses, no network services)");
         }

@@ -19,6 +19,8 @@ public partial class MainWindow : Window
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 0x00000002;
 
+    private void ClearMainReportItem_Click(object sender, RoutedEventArgs e) => MainReportItem.SelectedItem = null;
+
     private void ToggleSearchTracking_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel.SelectedQuotationProject is not { } project || sender is not CheckBox box) return;

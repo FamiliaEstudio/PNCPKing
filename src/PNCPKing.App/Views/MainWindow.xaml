@@ -429,6 +429,20 @@
                             IsEnabled="{Binding IsCustomDateRange}" ToolTip="Data inicial" />
                 <DatePicker Width="125" SelectedDate="{Binding CustomEndDate}"
                             IsEnabled="{Binding IsCustomDateRange}" ToolTip="Data final" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="{Binding IsTrackingQuotation, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Label Content="_Item da cotação" Target="{Binding ElementName=MainReportItem}"
+                           VerticalContentAlignment="Center" />
+                    <ComboBox x:Name="MainReportItem" Width="185" ItemsSource="{Binding MainReportItems}"
+                              IsSynchronizedWithCurrentItem="False" SelectedItem="{Binding SearchReportTarget, Mode=TwoWay}"
+                              DisplayMemberPath="Description" VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True"
+                              AutomationProperties.Name="Item da cotação"
+                              ToolTip="Escolha o item antes de pesquisar. Carregar mais resultados mantém o item da busca iniciada.">
+                        <ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ComboBox.ItemsPanel>
+                    </ComboBox>
+                    <Button Content="Limpar" Click="ClearMainReportItem_Click" AutomationProperties.Name="Limpar item da busca" />
+                </StackPanel>
                 <Button Style="{StaticResource SearchButton}" Content="Pesquisar" Command="{Binding SearchCommand}" MinWidth="105" />
             </WrapPanel>
         </Grid>
@@ -468,8 +482,13 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="230" />
                 </Grid.ColumnDefinitions>
+                <DockPanel Grid.Column="0">
+                    <TextBlock DockPanel.Dock="Right" MaxWidth="255" VerticalAlignment="Center" Margin="6,0"
+                               Visibility="{Binding IsTrackingQuotation, Converter={StaticResource BooleanToVisibilityConverter}}"
+                               Text="{Binding MainReportStatus}" TextTrimming="CharacterEllipsis" ToolTip="{Binding MainReportStatus}" />
                 <TextBlock Text="{Binding ItemSearchSummary}" TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" Margin="8,0" ToolTip="{Binding ItemSearchSummary}" />
+                </DockPanel>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock Text="Progresso da pesquisa de preços" FontSize="10"
                            Foreground="{StaticResource MutedTextBrush}" HorizontalAlignment="Center" />

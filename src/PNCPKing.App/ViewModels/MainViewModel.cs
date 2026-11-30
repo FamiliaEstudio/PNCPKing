@@ -336,7 +336,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _customEndDate = today;
 
         SearchCommand = new AsyncRelayCommand(
-            () => SearchAsync(resetSession: true, restartPriceSession: false),
+            () => SearchAsync(resetSession: true, restartPriceSession: false, userSearch: true),
             () => !IsAnyAggressivePncpMode && !IsFileBusy && !_isResultPageLoading,
             allowConcurrentExecutions: true);
         RestartItemSearchCommand = new AsyncRelayCommand(
@@ -1589,7 +1589,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         bool resetSession,
         bool restartPriceSession = false,
         bool revalidateStalePrices = false,
-        bool loadAllLocalPrices = true)
+        bool loadAllLocalPrices = true,
+        bool userSearch = false)
     {
         IReadOnlyList<SearchExpression> criteria;
         try
@@ -1612,6 +1613,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         CancellationTokenSource? priceCancellation = null;
         if (resetSession)
         {
+            CloseMainSearchReport("Outra execução iniciou antes do fim do recorte.");
             Interlocked.Increment(ref _priceRunGeneration);
             var previousPriceCancellation = _priceCancellation;
             priceCancellation = new CancellationTokenSource();
@@ -1706,10 +1708,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
+            if (userSearch && _trackMainSearch) BeginMainSearchReport(activeSearchQuery, criteria);
             var activePriceCancellation = priceCancellation ??
                 throw new InvalidOperationException("A pesquisa de itens não possui token de cancelamento.");
             SetItemSearchActive(false);
             await RemoveInvalidRetainedPricesAsync(activePriceCancellation.Token).ConfigureAwait(true);
+            if (searchGeneration != Volatile.Read(ref _contractSearchGeneration)) return;
             ResetCurrentItemRows();
             CurrentItemPage = 0;
             HasMoreItemCandidates = true;
@@ -2134,7 +2138,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         if (IsCompoundSearch)
         {
-            await SearchAsync(resetSession: true).ConfigureAwait(true);
+            await SearchAsync(resetSession: true, userSearch: true).ConfigureAwait(true);
             return;
         }
         if (MessageBox.Show(
@@ -2147,7 +2151,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        await SearchAsync(resetSession: true, restartPriceSession: true).ConfigureAwait(true);
+        await SearchAsync(resetSession: true, restartPriceSession: true, userSearch: true).ConfigureAwait(true);
     }
 
     private async Task LoadNextItemPageAsync()
@@ -2409,6 +2413,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             _ = ParsePriceRange();
+            CloseMainSearchReport("A faixa foi reaplicada. A recarga não integra a tentativa anterior.");
             SetPriceBusy(true, usesNetwork: false);
             await ReloadAllDiscoveredRowsAsync(CancellationToken.None).ConfigureAwait(true);
             if (generation != Volatile.Read(ref _contractSearchGeneration)) return;
@@ -2462,6 +2467,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void InvalidateLocalPriceCursor()
     {
+        CloseMainSearchReport("O banco local mudou durante o recorte.");
         _localPriceDataVersion++;
         _itemResultBuffer.Clear();
         _localPendingApplyKeys.Clear();
@@ -2699,17 +2705,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             var query = _activeSearchQuery;
             var expression = _activeItemSearchExpression;
             var cursor = _localPriceCursor;
+            var observation = _mainSearchReport;
             var page = await Task.Run(
-                    () => _priceCacheRepository.SearchLocalAfterAsync(
-                        query,
-                        expression,
-                        minimum,
-                        maximum,
-                        cursor,
-                        requestedRows,
-                        PriceCacheLocalReadOrder.Discovery,
-                        progress,
-                        cancellationToken),
+                    () => MainSearchReportPage.ReadAsync(_priceCacheRepository, query, expression, minimum, maximum,
+                        cursor, requestedRows, progress, cancellationToken, observation),
                     cancellationToken)
                 .ConfigureAwait(true);
             if (generation != Volatile.Read(ref _contractSearchGeneration) || dataVersion != _localPriceDataVersion)

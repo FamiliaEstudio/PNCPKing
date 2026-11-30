@@ -101,6 +101,7 @@ public sealed partial class MainViewModel
         bool IsCurrent() => generation == Volatile.Read(ref _contractSearchGeneration) &&
             dataVersion == _localPriceDataVersion && ReferenceEquals(sequence, _localSearchSequence) &&
             readGeneration == _compoundReadGeneration;
+        var observation = _mainSearchReport;
         var added = 0;
         _localPendingApplyKeys.Clear();
         _localApplyStarted = Stopwatch.GetTimestamp();
@@ -124,7 +125,7 @@ public sealed partial class MainViewModel
         {
             var page = await Task.Run(() => sequence.LoadNextAsync(minimum, maximum,
                 (part, value) => ((IProgress<(int, PriceCacheLocalProgress)>)progress).Report((part, value)),
-                cancellationToken), cancellationToken).ConfigureAwait(true);
+                cancellationToken, observation), cancellationToken).ConfigureAwait(true);
             if (!IsCurrent()) return 0;
             SelectCompoundPart(sequence, sequence.CurrentPart);
             var count = AppendUniqueRows(page?.Rows ?? [], localPage: true);

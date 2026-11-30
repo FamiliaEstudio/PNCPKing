@@ -27,20 +27,21 @@ public static class QuotationSearchReportPdf
         yield return [$"{entries.Where(e => e.Started).Select(e => e.ItemId).Distinct().Count()} item(ns) pesquisado(s) · " +
             $"{entries.Count(e => e.Started)} tentativa(s) observada(s)",
             $"{entries.Count(e => e.LocalZero)} com retorno zero · {entries.Count(e => e.Count > 0)} com candidatos · " +
-            $"{entries.Count(e => e.Started && e.Partial)} incompleta(s)."];
+            $"{entries.Count(e => e.Started && e.Partial)} incompleta(s) · {entries.Count(e => !e.Started)} trecho(s) sem execução."];
         if (report.Unrecorded > 0)
             yield return [$"Período parcial. {report.Unrecorded} critério(s) excederam o limite de registro e ficaram fora das contagens acima."];
-        yield return ["Somente as buscas iniciadas na janela do item. Resultados restaurados ao abrir um prompt ficam fora da contagem. Textos abreviados terminam em …"];
+        yield return ["Buscas em Abrir item ou na tela principal com item escolhido. Na principal, cada trecho conta como uma tentativa ao iniciar e conserva os candidatos que retornou, inclusive os já exibidos por outro trecho. Resultados restaurados e recargas ficam fora da contagem. Textos abreviados terminam em …"];
         if (!analytic && entries.Length > 0) yield return ["Exemplos de critérios observados"];
-        foreach (var e in analytic ? entries.AsEnumerable() : entries.Take(3))
+        foreach (var e in analytic ? entries.AsEnumerable() : Examples(entries))
         {
-            yield return [$"{e.Time:dd/MM/yyyy HH:mm:ss zzz} · {e.Item}", $"{e.Filter.Area} · {e.Filter.Text}", Outcome(e)];
+            var when = e.Started ? e.Time.ToString("dd/MM/yyyy HH:mm:ss zzz", Br) : "Previsto";
+            yield return [$"{when} · {e.Item}", $"{e.Filter.Area} · {e.Filter.Text}", Outcome(e)];
             if (report.Notes.TryGetValue(e.ItemId, out var note) && !string.IsNullOrWhiteSpace(note)) yield return ["Nota do item: " + note];
-            if (!analytic) continue;
+            if (!analytic || !e.Started) continue;
             if (e.Actions > 1) yield return [$"{e.Actions - 1} continuação(ões) com os mesmos critérios nesta tentativa."];
             var f = e.Filter;
             var sort = f.Sort switch { SearchSort.Newest => "mais recentes", SearchSort.Nearest => "mais próximas", _ => "relevância" };
-            var size = $"{f.BatchSize} lote(s) de 50 contratações";
+            var size = f.MainPrices ? $"leitura local por ordem de descoberta, até {f.BatchSize} preços por página" : $"{f.BatchSize} lote(s) de 50 contratações";
             yield return [$"{f.Geography} · {f.From:dd/MM/yyyy} a {f.To:dd/MM/yyyy} · {sort} · {size}",
                 $"Valor unitário mínimo: {Money(f.Minimum)} · máximo: {Money(f.Maximum)}"];
             for (var i = 0; i < e.Results.Length; i++)
@@ -58,6 +59,20 @@ public static class QuotationSearchReportPdf
             foreach (var prompt in e.Saved)
                 if (seen.Add((e.ItemId, prompt.Area, prompt.Text)))
                     yield return [$"{e.Item} · {prompt.Area}", $"Prompt salvo sem execução observada no recorte: {prompt.Text}"];
+    }
+
+    private static IEnumerable<SearchEntry> Examples(SearchEntry[] entries)
+    {
+        var seen = new HashSet<(Guid, string)>();
+        var examples = new HashSet<SearchEntry?>
+        {
+            entries.FirstOrDefault(e => e.LocalZero),
+            entries.FirstOrDefault(e => e.Count > 0),
+            entries.FirstOrDefault(e => e.Filter.MainPrices && e.Count > 0 && !seen.Add((e.ItemId, e.Filter.Text))),
+            entries.FirstOrDefault(e => e.Started && e.Partial),
+            entries.FirstOrDefault(e => !e.Started)
+        };
+        return entries.Where(examples.Contains);
     }
 
     private static string Money(decimal? value) => value is null ? "não informado" : "R$ " + value.Value.ToString("N4", Br);

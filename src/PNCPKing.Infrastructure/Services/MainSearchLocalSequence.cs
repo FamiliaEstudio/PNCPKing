@@ -1,6 +1,7 @@
 using PNCPKing.Core.Interfaces;
 using PNCPKing.Core.Models;
 using PNCPKing.Core.Search;
+using PNCPKing.Core.Quotations;
 
 namespace PNCPKing.Infrastructure.Services;
 
@@ -36,7 +37,8 @@ public sealed class MainSearchLocalSequence
     public MainSearchLocalSequence Restart() => new(_repository, Queries[0], Expressions);
 
     public async Task<PriceCacheLocalPage?> LoadNextAsync(decimal? minimum, decimal? maximum,
-        Action<int, PriceCacheLocalProgress>? report = null, CancellationToken cancellationToken = default)
+        Action<int, PriceCacheLocalProgress>? report = null, CancellationToken cancellationToken = default,
+        QuotationSearchJournal.MainRun? observation = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!HasMore) return null;
@@ -58,9 +60,9 @@ public sealed class MainSearchLocalSequence
                 if (value.Completed) _exhausted[part] = !value.HasMore;
                 report?.Invoke(part, value);
             });
-            last = await _repository.SearchLocalAfterAsync(Queries[part], Expressions[part],
-                minimum, maximum, _cursors[part], ItemSearchDefaults.ContractsPerBatch,
-                PriceCacheLocalReadOrder.Discovery, progress, cancellationToken).ConfigureAwait(false);
+            last = await MainSearchReportPage.ReadAsync(_repository, Queries[part], Expressions[part],
+                minimum, maximum, _cursors[part], ItemSearchDefaults.ContractsPerBatch, progress, cancellationToken,
+                observation, part).ConfigureAwait(false);
             _cursors[part] = last.Cursor;
             _exhausted[part] = !last.HasMore;
             _nextPart = (part + 1) % Expressions.Count;
