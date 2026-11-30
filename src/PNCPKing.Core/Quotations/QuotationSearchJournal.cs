@@ -13,13 +13,30 @@ public sealed record SavedSearchPrompt(string Area, string Text);
 public sealed record SearchEntry(Guid ItemId, string Item, DocumentedFilter Filter, DateTimeOffset Time,
     bool Started, int Actions, bool Exhausted, string Limitation, int Count, DocumentedResult[] Results, SavedSearchPrompt[] Saved)
 {
-    public bool Partial => !Started || !Exhausted || Limitation.Length > 0 || Results.Length < Count;
+    internal SearchReportArchive.Series? Overflow { get; init; }
+    internal int OverflowCount { get; init; }
+    public int DetailCount => Results.Length + OverflowCount;
+    public IEnumerable<DocumentedResult> ReturnedResults() => Overflow == null ? Results : Results.Concat(Overflow.Read(OverflowCount));
+    public bool Partial => !Started || !Exhausted || Limitation.Length > 0 || DetailCount < Count || Overflow?.Failed == true;
     public bool LocalZero => Count == 0 && !Partial;
 }
+public readonly record struct SearchReportFileIo(long Reads, long ReadBytes, long Writes, long WrittenBytes);
 public sealed record SearchReport(Guid ProjectId, string Project, DateTimeOffset Start, DateTimeOffset End,
-    int Unrecorded, SearchEntry[] Entries, IReadOnlyDictionary<Guid, string> Notes);
+    int Unrecorded, SearchEntry[] Entries, IReadOnlyDictionary<Guid, string> Notes)
+{
+    internal SearchReportArchive? Archive { get; init; }
+    public SearchReportFileIo TemporaryFileIo => Archive?.Measure() ?? default;
+    internal int ArchivedCount { get; init; }
+    internal int FirstArchived { get; init; }
+    public int CriterionCount => ArchivedCount + Entries.Length;
+    public IEnumerable<SearchEntry> AllEntries()
+    {
+        for (var i = 0; i < ArchivedCount; i++) yield return Archive!.ReadHeader(FirstArchived + i).Entry;
+        foreach (var entry in Entries) yield return entry;
+    }
+}
 
-// All retained fields are scalars or bounded text. No repository, document, grid row or I/O is retained.
+// Capture retains only compact report fields. Spilled blocks belong to this process and never touch the search database.
 public sealed class QuotationSearchJournal
 {
     public const int MaxPeriods = 4, MaxCriteria = 1024, MaxResults = 4096, MaxPerCriterion = 128;
@@ -39,7 +56,39 @@ public sealed class QuotationSearchJournal
         internal Dictionary<Guid, SearchGroup> LastByItem { get; } = [];
         internal Dictionary<(Guid, string), SearchGroup> BySlot { get; } = [];
         internal Dictionary<Guid, string> Notes { get; } = [];
-        internal int RowCount, Unrecorded, MainRuns;
+        internal int RowCount, ArchivedCount, MainRuns, Unrecorded;
+        internal SearchReportArchive? Archive;
+        internal SearchReportArchive Storage => Archive ??= new();
+
+        internal void Register(RecordedCriterion entry)
+        {
+            if (Entries.Count == MaxCriteria)
+            {
+                const int batch = MaxCriteria / 2;
+                var headers = new SearchReportArchive.Header[batch];
+                for (var i = 0; i < batch; i++)
+                {
+                    var older = Entries[i];
+                    older.Archived = true;
+                    headers[i] = older.Header();
+                    var group = older.Group;
+                    if (LastByItem.GetValueOrDefault(group.ItemId) == group) LastByItem.Remove(group.ItemId);
+                    var key = (group.ItemId, older.Filter.Area);
+                    if (BySlot.GetValueOrDefault(key) == group) BySlot.Remove(key);
+                }
+                if (!Storage.Save(headers))
+                {
+                    Unrecorded++;
+                    throw new IOException("Arquivo temporário de critérios indisponível.");
+                }
+                Entries.RemoveRange(0, batch);
+                ArchivedCount += batch;
+            }
+            entry.Number = ArchivedCount + Entries.Count;
+            entry.InPeriod = true;
+            if (entry.Group.FirstCriterion < 0) entry.Group.FirstCriterion = entry.Number;
+            Entries.Add(entry);
+        }
         public override string ToString() => $"{Name} · {Start:dd/MM HH:mm:ss} – {End:HH:mm:ss}";
     }
 
@@ -91,7 +140,7 @@ public sealed class QuotationSearchJournal
             for (var node = _recent.First; node != null;)
             {
                 var next = node.Next;
-                if (node.Value.Period == period && node.Value.MainEntries != null) _recent.Remove(node);
+                if (node.Value.Period == period && node.Value.Planned > 0) _recent.Remove(node);
                 node = next;
             }
             period.Entries.Clear(); period.LastByItem.Clear(); period.BySlot.Clear(); period.Notes.Clear();
@@ -103,6 +152,57 @@ public sealed class QuotationSearchJournal
             _periods.LastOrDefault(p => p.ProjectId == project && p.LastByItem.ContainsKey(item))?.LastByItem[item];
     }
 
+    public async Task<SearchGroup?> LatestAsync(Guid project, Guid item)
+    {
+        var recent = Latest(project, item);
+        if (recent != null) return recent;
+        (Period Period, int Count)[] periods;
+        lock (_gate) periods = _periods.Where(p => p.ProjectId == project && p.ArchivedCount > 0)
+            .Reverse().Select(p => (p, p.ArchivedCount)).ToArray();
+        foreach (var (period, count) in periods)
+        {
+            var entry = await FindArchived(period, count, item, null).ConfigureAwait(false);
+            if (entry == null) continue;
+            lock (_gate) if (_periods.Contains(period)) return SearchGroup.FromArchive(this, period, entry);
+        }
+        return null;
+    }
+
+    private static Task<SearchReportArchive.Header?> FindArchived(Period period, int count, Guid item, string? area) =>
+        Task.Run(() =>
+        {
+            for (var i = count - 1; i >= 0; i--)
+            {
+                var record = period.Storage.ReadHeader(i);
+                if (record.Entry.ItemId == item && (area == null || record.Entry.Filter.Area == area)) return record;
+            }
+            return null;
+        });
+
+    internal Task? PrepareResume(Guid project, Guid item, string area, QuotationItemSearchCheckpoint checkpoint)
+    {
+        lock (_gate)
+        {
+            if (_active is not { ArchivedCount: > 0 } p || p.ProjectId != project ||
+                p.BySlot.ContainsKey((item, area)) || checkpoint.ContractsExamined == 0 && checkpoint.Cursor == null ||
+                _recent.Any(g => g.ProjectId == project && g.ItemId == item && g.Entry?.Filter.Area == area)) return null;
+            return Restore(p, p.ArchivedCount);
+        }
+
+        async Task Restore(Period period, int count)
+        {
+            try
+            {
+                var h = await FindArchived(period, count, item, area).ConfigureAwait(false);
+                if (h == null || h.Sealed || h.Position != checkpoint) return;
+                lock (_gate)
+                    if (ReferenceEquals(_active, period) && !period.BySlot.ContainsKey((item, area)))
+                        Remember(SearchGroup.FromArchive(this, period, h));
+            }
+            catch (IOException) { /* The search still resumes from its own checkpoint. */ }
+        }
+    }
+
     internal SearchGroup? Resume(Guid project, Guid item, DocumentedFilter filter, QuotationItemSearchCheckpoint position)
     {
         lock (_gate)
@@ -110,7 +210,7 @@ public sealed class QuotationSearchJournal
             var period = _active?.ProjectId == project ? _active : null;
             var group = period?.BySlot.GetValueOrDefault((item, filter.Area)) ?? Latest(project, item);
             if (group == null || !group.Resumes(filter, position)) return null;
-            if (period != null) period.LastByItem[item] = group;
+            if (period != null && group.Entry?.Archived != true) period.LastByItem[item] = group;
             Remember(group);
             return group;
         }
@@ -145,6 +245,15 @@ public sealed class QuotationSearchJournal
         }
     }
 
+    public SearchGroup CreateStandalone(Guid project, string name, Guid item, string label, DateTimeOffset start) =>
+        new(this, project, Short(name, 160), item, Short(label, 180), null) { Start = start };
+
+    public void KeepStandalone(SearchGroup group)
+    {
+        if (group.Owner != this || group.Period != null) throw new ArgumentException("Relatório avulso inválido.", nameof(group));
+        lock (_gate) { group.Sealed = true; Remember(group); }
+    }
+
     public MainRun? BeginMain(Guid project, Guid item, string label, SearchQuery query,
         IReadOnlyList<SearchExpression> criteria, bool cacheComplete)
     {
@@ -152,10 +261,9 @@ public sealed class QuotationSearchJournal
         {
             if (_active is not { } period || period.ProjectId != project ||
                 query.StartDate is not { } from || query.EndDate is not { } to) return null;
-            var count = Math.Min(criteria.Count, MaxCriteria - period.Entries.Count);
-            period.Unrecorded += criteria.Count - count;
+            var count = criteria.Count;
             if (count == 0) return null;
-            var group = new SearchGroup(this, project, period.Name, item, Short(label, 180), period);
+            var group = new SearchGroup(this, project, period.Name, item, Short(label, 180), period) { Planned = count };
             var entries = new RecordedCriterion[count];
             var number = ++period.MainRuns;
             for (var i = 0; i < count; i++)
@@ -163,10 +271,9 @@ public sealed class QuotationSearchJournal
                 var area = $"Tela principal · busca {number} · trecho {i + 1}/{criteria.Count}";
                 var filter = new DocumentedFilter(area, Short(criteria[i].OriginalText, 512), query.EffectiveGeoFilter,
                     from, to, query.Sort, null, null, ItemSearchDefaults.ContractsPerBatch, MainPrices: true);
-                entries[i] = new RecordedCriterion(group, filter) { InPeriod = true };
-                period.Entries.Add(entries[i]);
+                entries[i] = new RecordedCriterion(group, filter);
+                period.Register(entries[i]);
             }
-            group.MainEntries = entries;
             group.Note = period.Notes.GetValueOrDefault(item, "");
             period.LastByItem[item] = group;
             Remember(group);
@@ -233,8 +340,9 @@ public sealed class QuotationSearchJournal
         internal string Note = "";
         public string NoteText { get { lock (Owner._gate) return Note; } }
         internal SavedSearchPrompt[] Saved = [];
-        internal RecordedCriterion[]? MainEntries;
-        internal DateTimeOffset Start { get; } = DateTimeOffset.Now;
+        internal int FirstCriterion = -1, Planned;
+        internal DateTimeOffset Start { get; set; } = DateTimeOffset.Now;
+        internal SearchReportArchive? SingleArchive;
         internal DateTimeOffset? LastActionEnd;
         internal RecordedCriterion? Entry { get; private set; }
         internal bool Open => !Sealed && Period?.End == null;
@@ -248,16 +356,24 @@ public sealed class QuotationSearchJournal
                 Entry = criterion;
                 if (Period is { } p)
                 {
-                    if (p.Entries.Count < MaxCriteria)
-                    {
-                        if (p.BySlot.TryGetValue((ItemId, filter.Area), out var earlier)) earlier.Sealed = true;
-                        p.BySlot[(ItemId, filter.Area)] = this;
-                        p.Entries.Add(criterion); p.LastByItem[ItemId] = this; criterion.InPeriod = true;
-                    }
-                    else p.Unrecorded++;
+                    p.Register(criterion);
+                    if (p.BySlot.TryGetValue((ItemId, filter.Area), out var earlier)) earlier.Sealed = true;
+                    p.BySlot[(ItemId, filter.Area)] = this;
+                    p.LastByItem[ItemId] = this;
                 }
                 return criterion;
             }
+        }
+        internal static SearchGroup FromArchive(QuotationSearchJournal owner, Period period, SearchReportArchive.Header h)
+        {
+            var e = h.Entry;
+            var group = new SearchGroup(owner, period.ProjectId, period.Name, e.ItemId, e.Item, period)
+            {
+                FirstCriterion = h.GroupFirst, Planned = h.GroupSize, Start = h.GroupStart, LastActionEnd = h.GroupEnd,
+                Saved = e.Saved, Sealed = h.Sealed, Note = period.Notes.GetValueOrDefault(e.ItemId, h.Note)
+            };
+            if (group.Planned == 0) group.Entry = RecordedCriterion.FromArchive(group, h);
+            return group;
         }
         public bool Resumes(DocumentedFilter filter, QuotationItemSearchCheckpoint position)
         {
@@ -268,13 +384,24 @@ public sealed class QuotationSearchJournal
             lock (Owner._gate)
             {
                 Note = Short(value, 240);
-                if (Period is { End: null } p && (Entry?.InPeriod == true || MainEntries != null)) p.Notes[ItemId] = Note;
+                if (Period is { End: null } p && (Entry?.InPeriod == true || Planned > 0)) p.Notes[ItemId] = Note;
             }
         }
         public SearchReport Snapshot()
         {
-            lock (Owner._gate) return new(ProjectId, Project, Start, LastActionEnd ?? Period?.End ?? DateTimeOffset.Now, 0,
-                MainEntries?.Select(e => e.Snapshot()).ToArray() ?? (Entry is { } entry ? [entry.Snapshot()] : []), new Dictionary<Guid, string> { [ItemId] = Note });
+            lock (Owner._gate)
+            {
+                var notes = new Dictionary<Guid, string> { [ItemId] = Note };
+                var end = LastActionEnd ?? Period?.End ?? DateTimeOffset.Now;
+                if (Planned > 0 && Period is { } p)
+                {
+                    var archived = Math.Clamp(p.ArchivedCount - FirstCriterion, 0, Planned);
+                    var hot = p.Entries.Skip(Math.Max(0, FirstCriterion - p.ArchivedCount)).Take(Planned - archived);
+                    return new(ProjectId, Project, Start, end, 0, hot.Select(e => e.Snapshot()).ToArray(), notes)
+                        { Archive = p.Archive, FirstArchived = FirstCriterion, ArchivedCount = archived };
+                }
+                return new(ProjectId, Project, Start, end, 0, Entry is { } entry ? [entry.Snapshot()] : [], notes);
+            }
         }
     }
 
@@ -282,7 +409,12 @@ public sealed class QuotationSearchJournal
     {
         private readonly SearchGroup _group;
         internal RecordedCriterion(SearchGroup group, DocumentedFilter filter) => (_group, Filter) = (group, filter);
-        internal bool InPeriod;
+        internal bool InPeriod, Archived;
+        internal int Number;
+        internal SearchGroup Group => _group;
+        private SearchReportArchive.Series? _overflow;
+        private int _overflowCount;
+        public Task? PendingArchive => _overflow?.Backpressure;
         internal QuotationItemSearchCheckpoint? Position;
         public DocumentedFilter Filter { get; private set; }
         private DateTimeOffset _time = DateTimeOffset.Now;
@@ -290,22 +422,23 @@ public sealed class QuotationSearchJournal
         private int _count, _actions;
         private bool _started, _exhausted;
         private string _limitation = "";
-        public void Start()
+        public void Start(DateTimeOffset? startedAt = null)
         {
-            lock (_group.Owner._gate) { if (_group.Open) { if (!_started) _time = DateTimeOffset.Now; _started = true; _actions++; _exhausted = false; Position = null; _group.LastActionEnd = null; } }
+            lock (_group.Owner._gate) { if (_group.Open) { if (!_started) _time = startedAt ?? DateTimeOffset.Now; _started = true; _actions++; _exhausted = false; Position = null; _group.LastActionEnd = null; SaveIfArchived(); } }
         }
         internal void SetMainPage(decimal? minimum, decimal? maximum, int size)
         {
             Filter = Filter with { Minimum = minimum, Maximum = maximum, BatchSize = Math.Max(_actions == 1 ? 0 : Filter.BatchSize, size) };
+            SaveIfArchived();
         }
         internal void Interrupt(string why)
         {
             if (!_started || _exhausted || !_group.Open) return;
-            if (_limitation.Length == 0) _limitation = why;
+            if (_limitation.Length == 0) { _limitation = why; SaveIfArchived(); }
         }
         public void Partial(string why)
         {
-            lock (_group.Owner._gate) if (_group.Open && _limitation.Length == 0) _limitation = why;
+            lock (_group.Owner._gate) if (_group.Open && _limitation.Length == 0) { _limitation = why; SaveIfArchived(); }
         }
         public void Rows(IReadOnlyList<ItemSearchRow> rows, bool incompleteCache = false, int skip = 0)
         {
@@ -314,28 +447,66 @@ public sealed class QuotationSearchJournal
                 if (!_group.Open) return;
                 if (incompleteCache && _limitation.Length == 0) _limitation = "Há cache local ausente ou desatualizado.";
                 _count += rows.Count - skip;
-                for (var i = skip; i < rows.Count && _results.Count < MaxPerCriterion; i++)
+                var i = skip;
+                while (i < rows.Count && _overflow == null && _results.Count < MaxPerCriterion &&
+                       (!InPeriod || _group.Period!.RowCount < MaxResults))
                 {
-                    if (InPeriod && _group.Period!.RowCount >= MaxResults) break;
-                    var row = rows[i];
-                    _results.Add(new(Short(row.Item.Description, 94), row.Result?.HomologatedUnitValueScaled,
-                        row.Result?.ResultDate, row.Result is { IsActive: false } ? "cancelado na origem" : ""));
+                    _results.Add(Describe(rows[i++]));
                     if (InPeriod) _group.Period!.RowCount++;
                 }
+                if (i < rows.Count)
+                {
+                    var store = _group.Period?.Storage ?? (_group.SingleArchive ??= new());
+                    _overflow ??= new(store);
+                    while (i < rows.Count)
+                    {
+                        var block = new DocumentedResult[Math.Min(rows.Count - i, SearchReportArchive.BlockSize)];
+                        for (var j = 0; j < block.Length; j++) block[j] = Describe(rows[i++]);
+                        if (!_overflow.Append(block)) { _limitation = "Falha ao guardar os detalhes no arquivo temporário."; break; }
+                        _overflowCount += block.Length;
+                    }
+                }
+                SaveIfArchived();
             }
         }
-        public void End(bool exhausted, QuotationItemSearchCheckpoint? position = null)
+        private static DocumentedResult Describe(ItemSearchRow row) => new(Short(row.Item.Description, 94),
+            row.Result?.HomologatedUnitValueScaled, row.Result?.ResultDate,
+            row.Result is { IsActive: false } ? "cancelado na origem" : "");
+
+        internal SearchReportArchive.Header Header() => new(Number, Snapshot(), Position,
+            _group.Start, _group.LastActionEnd, _group.Note, _group.Sealed, _group.FirstCriterion, _group.Planned);
+
+        internal static RecordedCriterion FromArchive(SearchGroup group, SearchReportArchive.Header h)
         {
-            lock (_group.Owner._gate) if (_group.Open) { _exhausted = exhausted; Position = position; _group.LastActionEnd = DateTimeOffset.Now; }
+            var e = h.Entry;
+            var result = new RecordedCriterion(group, e.Filter)
+            {
+                InPeriod = true, Archived = true, Number = h.Id, Position = h.Position,
+                _time = e.Time, _count = e.Count, _actions = e.Actions, _started = e.Started,
+                _exhausted = e.Exhausted, _limitation = e.Limitation, _overflow = e.Overflow, _overflowCount = e.OverflowCount
+            };
+            result._results.AddRange(e.Results);
+            return result;
+        }
+
+        private void SaveIfArchived()
+        {
+            if (Archived && !_group.Period!.Storage.Save([Header()])) _limitation = "Falha no arquivo temporário de critérios.";
+        }
+
+        public void End(bool exhausted, QuotationItemSearchCheckpoint? position = null, DateTimeOffset? endedAt = null)
+        {
+            lock (_group.Owner._gate) if (_group.Open) { _exhausted = exhausted; Position = position; _group.LastActionEnd = endedAt ?? DateTimeOffset.Now; SaveIfArchived(); }
         }
         internal SearchEntry Snapshot() => new(_group.ItemId, _group.Item, Filter, _time, _started, _actions, _exhausted,
-            _limitation, _count, _results.ToArray(), _group.Saved);
+            _limitation, _count, _results.ToArray(), _group.Saved) { Overflow = _overflow, OverflowCount = _overflowCount };
     }
 
     public SearchReport Snapshot(Period period)
     {
         lock (_gate) return new(period.ProjectId, period.Name, period.Start, period.End ?? DateTimeOffset.Now,
-            period.Unrecorded, period.Entries.Select(e => e.Snapshot()).ToArray(), new Dictionary<Guid, string>(period.Notes));
+            period.Unrecorded, period.Entries.Select(e => e.Snapshot()).ToArray(), new Dictionary<Guid, string>(period.Notes))
+            { Archive = period.Archive, ArchivedCount = period.ArchivedCount };
     }
 
     public static string Short(string? text, int length)

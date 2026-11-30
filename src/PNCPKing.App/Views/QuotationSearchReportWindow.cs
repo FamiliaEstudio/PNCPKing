@@ -17,6 +17,8 @@ internal sealed class QuotationSearchReportWindow : Window
     private readonly Button _export = new() { Content = "Salvar PDF" };
     private bool _analytic, _exporting;
     private int _generation;
+    private CancellationTokenSource? _exportCancellation;
+    private readonly Button _cancelExport = new() { Content = "Cancelar exportação", Visibility = Visibility.Collapsed };
 
     internal QuotationSearchReportWindow(Window owner, QuotationSearchJournal journal, Guid? project,
         QuotationSearchJournal.SearchGroup? item = null)
@@ -67,6 +69,9 @@ internal sealed class QuotationSearchReportWindow : Window
         });
         _export.Click += Save;
         bottom.Children.Add(_export);
+        _cancelExport.Click += (_, _) => _exportCancellation?.Cancel();
+        bottom.Children.Add(_cancelExport);
+        Closed += (_, _) => _exportCancellation?.Cancel();
         Add(bottom, "Agora não", (_, _) => Close());
         root.Children.Add(_preview);
         Loaded += (_, _) => RefreshPreview();
@@ -102,18 +107,38 @@ internal sealed class QuotationSearchReportWindow : Window
         var source = Source();
         if (source == null || _exporting) return;
         var analytic = _analytic;
-        var dialog = new SaveFileDialog { Filter = "Relatório PDF (*.pdf)|*.pdf", DefaultExt = ".pdf",
-            FileName = analytic ? "Pesquisas-analitico.pdf" : "Pesquisas-sintetico.pdf" };
-        if (dialog.ShowDialog(this) != true) return;
         _exporting = true;
         _export.IsEnabled = false;
+        using var cancellation = new CancellationTokenSource();
+        _exportCancellation = cancellation;
         try
         {
+            var (snapshot, volumes) = await Task.Run(() =>
+            {
+                var report = source();
+                return (report, QuotationSearchReportPdf.NeedsVolumes(report, analytic));
+            }, cancellation.Token);
+            if (!IsVisible || cancellation.IsCancellationRequested) return;
+            var dialog = new SaveFileDialog
+            {
+                Filter = volumes ? "Volumes PDF em arquivo ZIP (*.zip)|*.zip" : "Relatório PDF (*.pdf)|*.pdf",
+                DefaultExt = volumes ? ".zip" : ".pdf",
+                FileName = volumes ? "Pesquisas-analitico-volumes.zip" : analytic ? "Pesquisas-analitico.pdf" : "Pesquisas-sintetico.pdf"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            _cancelExport.Visibility = Visibility.Visible;
             var path = dialog.FileName;
-            await Task.Run(() => QuotationSearchReportPdf.Write(path, source(), analytic));
-            if (IsVisible) MessageBox.Show(this, "PDF salvo em " + path, Title);
+            await Task.Run(() => QuotationSearchReportPdf.Write(path, snapshot, analytic, cancellation.Token));
+            if (IsVisible) MessageBox.Show(this, (volumes ? "Volumes salvos em " : "PDF salvo em ") + path, Title);
         }
-        catch (Exception e) { if (IsVisible) MessageBox.Show(this, "Não foi possível salvar o PDF. " + e.Message, Title); }
-        finally { _exporting = false; if (IsVisible) RefreshPreview(); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception e) { if (IsVisible) MessageBox.Show(this, "Não foi possível salvar o relatório. " + e.Message, Title); }
+        finally
+        {
+            _exporting = false;
+            _exportCancellation = null;
+            _cancelExport.Visibility = Visibility.Collapsed;
+            if (IsVisible) RefreshPreview();
+        }
     }
 }

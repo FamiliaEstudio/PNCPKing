@@ -10,6 +10,7 @@ using PNCPKing.App.Services;
 using PNCPKing.App.Controls;
 using PNCPKing.App.ViewModels;
 using PNCPKing.Core.Models;
+using PNCPKing.Core.Quotations;
 using PNCPKing.Infrastructure.Services;
 
 namespace PNCPKing.App.Views;
@@ -45,10 +46,17 @@ public partial class MainWindow : Window
             new QuotationSearchReportWindow(this, _viewModel.SearchJournal, project.Id).ShowDialog();
     }
 
-    internal static void ShowItemReport(Window owner, MainViewModel main, Guid project, Guid item)
+    internal static async void ShowItemReport(Window owner, MainViewModel main, Guid project, Guid item, QuotationItemViewModel? openItem = null)
     {
-        var group = main.SearchJournal.Latest(project, item);
-        if (group == null) { MessageBox.Show(owner, "Nenhuma pesquisa deste item está disponível. Fora do acompanhamento, o programa guarda a última busca dos 24 itens mais recentes.", "Pesquisa do item"); return; }
+        QuotationSearchJournal.SearchGroup? group;
+        try
+        {
+            group = openItem == null ? null : await openItem.ReportVisibleSearchAsync();
+            group ??= await main.SearchJournal.LatestAsync(project, item);
+        }
+        catch (Exception e) { if (owner.IsVisible) MessageBox.Show(owner, "Não foi possível ler o relatório. " + e.Message, "Pesquisa do item"); return; }
+        if (!owner.IsVisible || main.SelectedQuotationProject?.Id != project) return;
+        if (group == null) { MessageBox.Show(owner, "Nenhuma pesquisa deste item está disponível. Com Acompanhamento desligado, emita o relatório na janela do item após pesquisar.", "Pesquisa do item"); return; }
         new QuotationSearchReportWindow(owner, main.SearchJournal, project, group).ShowDialog();
     }
     private void ItemReport_Click(object sender, RoutedEventArgs e)

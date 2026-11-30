@@ -51,7 +51,7 @@ public sealed partial class MainViewModel
                 items.StartDate <= query.StartDate && items.EndDate >= query.EndDate &&
                 prices.StartDate <= query.StartDate && prices.EndDate >= query.EndDate;
             _mainSearchReport = _searchJournal?.BeginMain(project.Id, line.Id, line.EffectiveDisplayName, query, criteria, complete);
-            MainReportStatus = _mainSearchReport == null ? "Limite do período. Busca sem detalhe." :
+            MainReportStatus = _mainSearchReport == null ? "Não foi possível registrar esta busca." :
                 $"Busca vinculada a {QuotationSearchJournal.Short(line.EffectiveDisplayName, 80)}.";
         }
         catch (Exception) { MainReportStatus = "Não foi possível registrar esta busca."; }

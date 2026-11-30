@@ -104,19 +104,23 @@ internal static partial class Program
         var beforeExport = Measurements.Sql(); var exportVfs0 = SqliteFileIo.Values(); var exportIo0 = Measurements.ProcessIo(process);
         long pdfBytes = 0; double exportMs = 0; int documented = 0, criteria = 0;
 #if REPORTS
+        SearchReportFileIo snapshotBefore = default, snapshotAfter = default;
         if (journal != null)
         {
             var frozen = journal.Stop(fixture.Project.Id)!;
+            var report = journal.Snapshot(frozen);
+            snapshotBefore = report.TemporaryFileIo;
             if (mode == "export")
             {
                 var started = Stopwatch.GetTimestamp();
-                var output = Path.Combine(dir, $"analitico-principal-{round}.pdf");
-                await Task.Run(() => QuotationSearchReportPdf.Write(output, journal.Snapshot(frozen), true));
+                var ext = QuotationSearchReportPdf.NeedsVolumes(report, true) ? "zip" : "pdf";
+                var output = Path.Combine(dir, $"analitico-principal-{round}.{ext}");
+                await Task.Run(() => QuotationSearchReportPdf.Write(output, report, true));
                 exportMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 pdfBytes = new FileInfo(output).Length;
             }
-            var report = journal.Snapshot(frozen);
-            documented = report.Entries.Sum(e => e.Count); criteria = report.Entries.Length;
+            snapshotAfter = report.TemporaryFileIo;
+            documented = report.AllEntries().Sum(e => e.Count); criteria = report.CriterionCount;
             if (criteria != count + 2 * (count / 3) || documented <= visible)
                 throw new InvalidDataException($"Critérios ou candidatos divergentes: {criteria}/{documented}/{visible}.");
         }
@@ -125,6 +129,9 @@ internal static partial class Program
 #endif
         pulse.Stop(); process.Refresh(); peak = Math.Max(peak, process.WorkingSet64); privatePeak = Math.Max(privatePeak, process.PrivateMemorySize64);
         var result = new { mode, round, items = count, databaseBytes = new FileInfo(path).Length, visible, documented, criteria,
+#if REPORTS
+            snapshotBefore, snapshotAfter,
+#endif
             totalMs, searchP95ms = P95(latencies), latenciesMs = latencies, searchHeartbeatP95ms = searchPulse, searchHeartbeatMaxMs = searchMax,
             searchAllocated, peakWorkingSet = peak, peakPrivate = privatePeak, searchSql, searchVfs, searchIo,
             exportMs, pdfBytes, exportSql = Measurements.Delta(Measurements.Sql(), beforeExport),

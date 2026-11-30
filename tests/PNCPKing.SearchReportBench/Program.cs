@@ -116,8 +116,12 @@ internal static partial class Program
         typeof(MainViewModel).GetField("_selectedQuotationProject", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(main, new QuotationProjectDisplay(fixture.Project));
 #if REPORTS
-        var journal = (QuotationSearchJournal)typeof(MainViewModel).GetProperty("SearchJournal", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(main)!;
-        if (mode != "off") journal.Start(fixture.Project.Id, fixture.Project.Name);
+        QuotationSearchJournal? journal = null;
+        if (mode != "off")
+        {
+            journal = (QuotationSearchJournal)typeof(MainViewModel).GetProperty("SearchJournal", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(main)!;
+            journal.Start(fixture.Project.Id, fixture.Project.Name);
+        }
 #endif
         var count = int.TryParse(Environment.GetEnvironmentVariable("PNCPKING_REPORT_BENCH_ITEMS"), out var limit) ? Math.Clamp(limit, 4, Size) : Size;
         var latencies = new List<double>(); var delays = new List<double>();
@@ -160,22 +164,31 @@ internal static partial class Program
         var beforeExport = Measurements.Sql(); var exportVfs0=SqliteFileIo.Values(); var exportIo0 = Measurements.ProcessIo(process);
         long pdfBytes=0; double exportMs=0; int documented=0, zeros=0, partial=0;
 #if REPORTS
-        if (mode != "off")
+        if (journal != null)
         {
             var frozen = journal.Stop(fixture.Project.Id)!;
             if (mode == "export")
             {
                 var started = Stopwatch.GetTimestamp();
-                var output = Path.Combine(dir,$"analitico-{round}.pdf");
-                await Task.Run(() => QuotationSearchReportPdf.Write(output,journal.Snapshot(frozen),true));
+                var report = journal.Snapshot(frozen);
+                var ext = QuotationSearchReportPdf.NeedsVolumes(report, true) ? "zip" : "pdf";
+                var output = Path.Combine(dir, $"analitico-{round}.{ext}");
+                await Task.Run(() => QuotationSearchReportPdf.Write(output, report, true));
                 exportMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 pdfBytes=new FileInfo(output).Length;
             }
             var snapshot = journal.Snapshot(frozen);
-            if (snapshot.Entries.Length != count) throw new InvalidDataException("Tentativas perdidas.");
-            documented=snapshot.Entries.Sum(e=>e.Count); zeros=snapshot.Entries.Count(e=>e.LocalZero); partial=snapshot.Entries.Count(e=>e.Partial);
+            if (snapshot.CriterionCount != count) throw new InvalidDataException("Tentativas perdidas.");
+            foreach (var entry in snapshot.AllEntries())
+            {
+                documented += entry.Count;
+                if (entry.LocalZero) zeros++;
+                if (entry.Partial) partial++;
+            }
             if (documented!=visible || zeros==0 || partial==0) throw new InvalidDataException($"Resultado divergente: {documented}/{visible}, zeros {zeros}, parciais {partial}.");
         }
+        else if (typeof(MainViewModel).GetField("_searchJournal", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(main) != null)
+            throw new InvalidDataException("Abrir item com a caixa desmarcada criou um coletor antes de pedir o relatório.");
 #endif
         pulse.Stop(); process.Refresh(); peak=Math.Max(peak,process.WorkingSet64); privatePeak=Math.Max(privatePeak,process.PrivateMemorySize64);
         var result = new { mode, round, items=count, databaseBytes=new FileInfo(path).Length, visible, documented, zeros, partial,

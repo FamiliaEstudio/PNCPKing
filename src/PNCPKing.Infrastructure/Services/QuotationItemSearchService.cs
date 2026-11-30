@@ -305,6 +305,7 @@ public sealed class QuotationItemSearchService(
                     workspace.MinimumUnitPrice,
                     workspace.MaximumUnitPrice);
                 observation?.Deliver(visibleRows, evaluated.IncompleteLocalCache);
+                if (observation?.PendingArchive is { } pending) await pending.ConfigureAwait(false);
                 if (visibleRows.Count > 0)
                 {
                     rowProgress?.Report(visibleRows);

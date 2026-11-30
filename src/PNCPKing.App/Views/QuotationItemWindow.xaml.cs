@@ -308,7 +308,7 @@ public partial class QuotationItemWindow : Window
             MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     private void ItemReport_Click(object sender, RoutedEventArgs e) =>
-        MainWindow.ShowItemReport(this, ViewModel.Main, ViewModel.ProjectId, ViewModel.LineId);
+        MainWindow.ShowItemReport(this, ViewModel.Main, ViewModel.ProjectId, ViewModel.LineId, ViewModel);
 
     private void StopSearch_Click(object sender, RoutedEventArgs e) => ViewModel.StopSearch();
 

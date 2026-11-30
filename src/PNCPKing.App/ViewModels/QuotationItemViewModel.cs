@@ -37,6 +37,9 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
     private ReferenceViewScope _referenceScope = ReferenceViewScope.InBasket;
     private ItemSearchPromptSlot _selectedPromptSlot = ItemSearchPromptSlot.Restrictive;
     private QuotationItemSearchWorkspace? _workspace;
+    private QuotationSearchJournal.SearchGroup? _requestedVisibleReport;
+    // Origin of the rows already owned by the open view. Loading a saved slot clears this boundary.
+    private (QuotationItemSearchWorkspace Workspace, DateTimeOffset Start, int FirstRow, bool FromStart)? _displayedSearch;
     private string _searchText = string.Empty;
     private SearchGeoFilter _selectedGeoFilter = SearchGeoFilter.All;
     private SearchSortOption _selectedSortOption;
@@ -881,6 +884,9 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         _searchCancellation?.Dispose();
         _searchCancellation = new CancellationTokenSource();
         var searchGeneration = Interlocked.Increment(ref _searchGeneration);
+        var firstRow = restart ? 0 : SearchRows.Count;
+        var priorDisplay = _displayedSearch;
+        _displayedSearch = null;
         if (restart)
         {
             _searchResultBuffer.Clear();
@@ -888,9 +894,20 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
             _searchRowKeys.Clear();
         }
 
-        var observation = Line is { } item && _main.SelectedQuotationProject is { } project && project.Id == _projectId
-            ? QuotationItemObservation.Begin(_main.SearchJournal, _projectId, project.Name, item.Description, workspace, restart,
-                item.Line.PromptSet, item.Line.SearchText) : null;
+        QuotationItemObservation? observation = null;
+        if (_main.IsTrackingQuotation && Line is { } item && _main.SelectedQuotationProject is { } project && project.Id == _projectId)
+        {
+            try
+            {
+                var journal = _main.SearchJournal;
+                if (!restart && QuotationItemObservation.PrepareResume(journal, _projectId, workspace) is { } restore)
+                    await restore.ConfigureAwait(true);
+                if (_main.SelectedQuotationProject?.Id == _projectId && searchGeneration == Volatile.Read(ref _searchGeneration))
+                    observation = QuotationItemObservation.Begin(journal, _projectId, project.Name, item.Description, workspace, restart,
+                        item.Line.PromptSet, item.Line.SearchText);
+            }
+            catch (Exception) { /* The search still uses its own workspace if the report archive is unavailable. */ }
+        }
         try
         {
             SearchSummary =
@@ -926,7 +943,14 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
             QueueSearchRows(state.Rows);
             await _searchResultBuffer.FlushAsync().ConfigureAwait(true);
             ApplyWorkspace(state, replaceRows: false);
-            if (!_searchCancellation.IsCancellationRequested) observation?.Finish(state.Workspace);
+            if (!_searchCancellation.IsCancellationRequested)
+            {
+                if (observation != null) observation.Finish(state.Workspace);
+                else if (!restart && priorDisplay is { } previous && SameVisibleCriteria(previous.Workspace, workspace))
+                    _displayedSearch = (state.Workspace, previous.Start, previous.FirstRow, previous.FromStart);
+                else
+                    _displayedSearch = (state.Workspace, workspace.UpdatedAt, firstRow, restart);
+            }
             SearchProgress = 100;
             StartDeferredSummary(workspace);
         }
@@ -964,6 +988,44 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         await _itemSearch.SavePreferencesAsync(workspace).ConfigureAwait(true);
         ApplyWorkspace(await _itemSearch.LoadAsync(workspace).ConfigureAwait(true));
         SearchSummary = $"Faixa aplicada: {SearchRows.Count:N0} linha(s) visível(is).";
+    }
+
+    private static bool SameVisibleCriteria(QuotationItemSearchWorkspace a, QuotationItemSearchWorkspace b) =>
+        a.LineId == b.LineId && a.Slot == b.Slot && a.SearchText == b.SearchText &&
+        a.GeoFilter == b.GeoFilter && a.StartDate == b.StartDate && a.EndDate == b.EndDate && a.Sort == b.Sort &&
+        a.MinimumUnitPrice == b.MinimumUnitPrice && a.MaximumUnitPrice == b.MaximumUnitPrice && a.BatchCount == b.BatchCount;
+
+    internal async Task<QuotationSearchJournal.SearchGroup?> ReportVisibleSearchAsync()
+    {
+        if (_displayedSearch is not { } view || IsSearchBusy || !ReferenceEquals(_workspace, view.Workspace) ||
+            Line is not { } item || _main.SelectedQuotationProject is not { } project || project.Id != _projectId) return null;
+        if (_requestedVisibleReport != null) return _requestedVisibleReport;
+        var journal = _main.SearchJournal;
+        var group = journal.CreateStandalone(_projectId, project.Name, _lineId, item.Description, view.Start);
+        var entry = group.Add(QuotationItemObservation.Definition(view.Workspace))!;
+        entry.Start(view.Start);
+        entry.Partial(view.FromStart
+            ? "Acompanhamento desligado. Linhas visíveis da busca deste item. A cobertura do cache e a paginação não foram observadas."
+            : "Acompanhamento desligado. Apenas linhas acrescentadas à tela desde Continuar. O histórico anterior e a cobertura do cache não foram observados.");
+        var count = SearchRows.Count;
+        var generation = _searchGeneration;
+        for (var i = view.FirstRow; i < count;)
+        {
+            if (!Current()) throw new InvalidOperationException("A pesquisa do item mudou durante a emissão.");
+            var rows = new ItemSearchRow[Math.Min(64, count - i)];
+            for (var j = 0; j < rows.Length; j++) rows[j] = SearchRows[i++].Source;
+            entry.Rows(rows);
+            if (entry.PendingArchive is { } pending) await pending.ConfigureAwait(true);
+            if (i < count) await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        }
+        if (!Current()) throw new InvalidOperationException("A pesquisa do item mudou durante a emissão.");
+        entry.End(view.Workspace.Checkpoint.CandidateSetExhausted, endedAt: view.Workspace.UpdatedAt);
+        journal.KeepStandalone(group);
+        _requestedVisibleReport = group;
+        return group;
+
+        bool Current() => !_disposed && !IsSearchBusy && generation == _searchGeneration && ReferenceEquals(_workspace, view.Workspace) &&
+            SearchRows.Count == count && _main.SelectedQuotationProject?.Id == _projectId;
     }
 
     public void StopSearch() => _searchCancellation?.Cancel();
@@ -1624,6 +1686,8 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
 
     private void ApplyWorkspace(QuotationItemSearchState state, bool replaceRows = true)
     {
+        _displayedSearch = null;
+        _requestedVisibleReport = null;
         _workspace = state.Workspace;
         SearchText = state.Workspace.SearchText;
         SelectedGeoFilter = GeoFilters.FirstOrDefault(value =>

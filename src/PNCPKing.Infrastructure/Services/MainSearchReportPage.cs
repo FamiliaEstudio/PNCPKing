@@ -36,6 +36,7 @@ public static class MainSearchReportPage
             var page = await repository.SearchLocalAfterAsync(query, expression, minimum, maximum, cursor, size,
                 PriceCacheLocalReadOrder.Discovery, observer, token).ConfigureAwait(false);
             observer.Complete(page);
+            if (entry.PendingArchive is { } pending) await pending.ConfigureAwait(false);
             return page;
         }
         catch (Exception error)

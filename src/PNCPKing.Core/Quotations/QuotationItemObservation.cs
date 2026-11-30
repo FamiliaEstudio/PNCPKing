@@ -12,6 +12,9 @@ public sealed class QuotationItemObservation
     private QuotationItemObservation(QuotationSearchJournal.RecordedCriterion entry, QuotationItemSearchCheckpoint? previous, DocumentedFilter requested)
         => (_entry, _previous, _requested) = (entry, previous, requested);
 
+    public static Task? PrepareResume(QuotationSearchJournal journal, Guid project, QuotationItemSearchWorkspace workspace) =>
+        journal.PrepareResume(project, workspace.LineId, Area(workspace.Slot), workspace.Checkpoint);
+
     public static QuotationItemObservation? Begin(QuotationSearchJournal journal, Guid project, string projectName,
         string item, QuotationItemSearchWorkspace requested, bool restart, ItemSearchPromptSet? saved = null, string? imported = null)
     {
@@ -48,7 +51,7 @@ public sealed class QuotationItemObservation
         ItemSearchPromptSlot.Broad => "Item · amplo", _ => "Item · personalizado"
     };
 
-    private static DocumentedFilter Definition(QuotationItemSearchWorkspace w) => new(Area(w.Slot), w.SearchText,
+    public static DocumentedFilter Definition(QuotationItemSearchWorkspace w) => new(Area(w.Slot), w.SearchText,
         w.GeoFilter, w.StartDate, w.EndDate, w.Sort, w.MinimumUnitPrice, w.MaximumUnitPrice, w.BatchCount);
 
     private bool Matches(QuotationItemSearchWorkspace w) => _requested.Area == Area(w.Slot) &&
@@ -79,6 +82,7 @@ public sealed class QuotationItemObservation
         }
         catch (Exception) { Fail(); }
     }
+    public Task? PendingArchive => _entry.PendingArchive;
     public void UncertainPage() => _entry.Partial("Página vazia com continuação indicada.");
     public void Finish(QuotationItemSearchWorkspace actual)
     {
