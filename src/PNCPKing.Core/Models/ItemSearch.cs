@@ -160,7 +160,10 @@ public sealed record ContractEvaluationResult(
     int ItemListsFromCache,
     int ItemListsFromApi,
     int ItemResultApiCalls,
-    int FailedCalls);
+    int FailedCalls)
+{
+    public bool IncompleteLocalCache { get; init; }
+}
 
 public sealed record StalePriceRevalidationProgress(
     int TotalContracts,

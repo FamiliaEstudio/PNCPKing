@@ -98,8 +98,10 @@ public sealed partial class MainViewModel
         get => _selectedQuotationProject;
         set
         {
+            if (_selectedQuotationProject is { } old && old.Id != value?.Id) _searchJournal?.Leave(old.Id);
             if (SetProperty(ref _selectedQuotationProject, value))
             {
+                TrackingChanged();
                 OnPropertyChanged(nameof(IsMedicationQuotation));
                 RefreshMarkedPriceHighlights();
                 if (!_suppressQuotationProjectLoad) _ = LoadQuotationProjectAsync(value?.Id);

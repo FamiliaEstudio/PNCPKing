@@ -751,6 +751,10 @@
                             <Button Content="Exportar/Importar ▾" Click="DropdownMenu_Click">
                                 <Button.ContextMenu>
                                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                        <MenuItem Header="{Binding TrackingLabel}" Click="ToggleSearchTracking_Click" />
+                                        <MenuItem Header="Períodos de pesquisa encerrados" Click="SearchPeriods_Click" />
+                                        <MenuItem Header="Relatório avulso do item" Click="ItemReport_Click" />
+                                        <Separator />
                                         <MenuItem Header="Exportar Excel e evidências"
                                                   Command="{Binding ExportQuotationCommand}" />
                                         <MenuItem Header="Exportar somente Excel"

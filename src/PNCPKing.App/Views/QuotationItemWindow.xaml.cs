@@ -307,6 +307,9 @@ public partial class QuotationItemWindow : Window
             MessageBoxButton.YesNo,
             MessageBoxImage.Question) == MessageBoxResult.Yes;
 
+    private void ItemReport_Click(object sender, RoutedEventArgs e) =>
+        MainWindow.ShowItemReport(this, ViewModel.Main, ViewModel.ProjectId, ViewModel.LineId);
+
     private void StopSearch_Click(object sender, RoutedEventArgs e) => ViewModel.StopSearch();
 
     private async void ApplyPriceFilter_Click(object sender, RoutedEventArgs e) =>

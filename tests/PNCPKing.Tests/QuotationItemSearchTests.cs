@@ -6,7 +6,7 @@ using PNCPKing.Infrastructure.Services;
 
 namespace PNCPKing.Tests;
 
-public sealed class QuotationItemSearchTests
+public sealed partial class QuotationItemSearchTests
 {
     [Fact]
     public async Task Migration18To19_AddsCoverageCountersAndFailureQueue()

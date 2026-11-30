@@ -18,6 +18,38 @@ public partial class MainWindow : Window
 {
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 0x00000002;
+
+    private void ToggleSearchTracking_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedQuotationProject is not { } project) return;
+        var journal = _viewModel.SearchJournal;
+        if (journal.Stop(project.Id) is not null)
+            new QuotationSearchReportWindow(this, journal, project.Id).ShowDialog();
+        else if (!journal.Start(project.Id, project.Name))
+        {
+            MessageBox.Show(this, "Os quatro períodos desta sessão estão ocupados. Escolha um período para exportar ou descartar.", "Acompanhamento");
+            new QuotationSearchReportWindow(this, journal, null).ShowDialog();
+        }
+        _viewModel.TrackingChanged();
+    }
+    private void SearchPeriods_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedQuotationProject is { } project)
+            new QuotationSearchReportWindow(this, _viewModel.SearchJournal, project.Id).ShowDialog();
+    }
+
+    internal static void ShowItemReport(Window owner, MainViewModel main, Guid project, Guid item)
+    {
+        var group = main.SearchJournal.Latest(project, item);
+        if (group == null) { MessageBox.Show(owner, "Nenhuma pesquisa deste item está disponível. Fora do acompanhamento, o programa guarda a última busca dos 24 itens mais recentes.", "Pesquisa do item"); return; }
+        new QuotationSearchReportWindow(owner, main.SearchJournal, project, group).ShowDialog();
+    }
+    private void ItemReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedQuotationProject is { } p && _viewModel.SelectedQuotationLine is { } line)
+            ShowItemReport(this, _viewModel, p.Id, line.Line.Id);
+    }
+
     private readonly MainViewModel _viewModel;
     private readonly DataGridColumnLayoutService _columnLayouts;
     private readonly GuardMasterService _guardMasterService;

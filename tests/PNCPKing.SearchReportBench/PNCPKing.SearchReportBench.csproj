@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <KingRoot Condition="'$(KingRoot)' == ''">../..</KingRoot>
+    <DefineConstants Condition="'$(Baseline)' != 'true'">$(DefineConstants);REPORTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(KingRoot)/src/PNCPKing.App/PNCPKing.App.csproj" />
+  </ItemGroup>
+</Project>

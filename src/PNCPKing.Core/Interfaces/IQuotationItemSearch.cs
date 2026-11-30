@@ -1,4 +1,5 @@
 using PNCPKing.Core.Models;
+using PNCPKing.Core.Quotations;
 
 namespace PNCPKing.Core.Interfaces;
 
@@ -58,5 +59,6 @@ public interface IQuotationItemSearchService
         bool restart,
         IProgress<QuotationItemSearchProgress>? progress = null,
         IProgress<IReadOnlyList<ItemSearchRow>>? rowProgress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        QuotationItemObservation? observation = null);
 }

@@ -266,6 +266,7 @@
                         <Button Style="{StaticResource SearchButton}" Content="Pesquisar" Click="Search_Click" MinWidth="95" />
                         <Button Content="Continuar" Click="ContinueSearch_Click" MinWidth="95" />
                         <Button Content="Parar" Click="StopSearch_Click" />
+                        <Button Content="Relatório da pesquisa" Click="ItemReport_Click" />
                     </WrapPanel>
 
                     <Grid Grid.Row="4" Margin="0,2,0,6">

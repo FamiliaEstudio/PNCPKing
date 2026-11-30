@@ -134,7 +134,7 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
         else if (localOnly)
         {
             return new ContractEvaluationResult(contract,
-                new Dictionary<Guid, IReadOnlyList<ItemSearchRow>>(), 0, 0, 0, 0, 0, 0);
+                new Dictionary<Guid, IReadOnlyList<ItemSearchRow>>(), 0, 0, 0, 0, 0, 0) { IncompleteLocalCache = true };
         }
         else
         {
@@ -205,6 +205,7 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
             }
         }
 
+        var missingLocalPrice = 0;
         var resultByItem = new ConcurrentDictionary<long, CachedItemResults>();
         var itemsToHydrate = matches.Values
             .Select(value => value.Item)
@@ -229,7 +230,11 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
                 return;
             }
 
-            if (localOnly) return;
+            if (localOnly)
+            {
+                Interlocked.Exchange(ref missingLocalPrice, 1);
+                return;
+            }
 
             await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -328,7 +333,7 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
             listFromCache,
             actualCalls.ItemListCalls,
             actualCalls.ItemResultCalls,
-            actualCalls.FailedCalls);
+            actualCalls.FailedCalls) { IncompleteLocalCache = missingLocalPrice != 0 };
     }
 
     public async Task<StalePriceRevalidationResult> RevalidateStaleMatchesAsync(

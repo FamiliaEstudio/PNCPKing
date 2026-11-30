@@ -1,5 +1,6 @@
 using PNCPKing.Core.Interfaces;
 using PNCPKing.Core.Models;
+using PNCPKing.Core.Quotations;
 using PNCPKing.Core.Search;
 
 namespace PNCPKing.Infrastructure.Services;
@@ -128,7 +129,8 @@ public sealed class QuotationItemSearchService(
         bool restart,
         IProgress<QuotationItemSearchProgress>? progress = null,
         IProgress<IReadOnlyList<ItemSearchRow>>? rowProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        QuotationItemObservation? observation = null)
     {
         ArgumentNullException.ThrowIfNull(workspace);
         var expression = SearchText.Parse(workspace.SearchText);
@@ -185,6 +187,7 @@ public sealed class QuotationItemSearchService(
             await workspaces.SaveWorkspaceAsync(workspace, cancellationToken).ConfigureAwait(false);
         }
 
+        observation?.Bind(workspace);
         if (workspace.Checkpoint.CandidateSetExhausted)
         {
             progress?.Report(CreateProgress(
@@ -212,6 +215,7 @@ public sealed class QuotationItemSearchService(
                 .ConfigureAwait(false);
             if (page.Results.Count == 0)
             {
+                if (page.HasMore) observation?.UncertainPage();
                 workspace = workspace with
                 {
                     Checkpoint = workspace.Checkpoint with { CandidateSetExhausted = true },
@@ -300,6 +304,7 @@ public sealed class QuotationItemSearchService(
                     matchedRows,
                     workspace.MinimumUnitPrice,
                     workspace.MaximumUnitPrice);
+                observation?.Deliver(visibleRows, evaluated.IncompleteLocalCache);
                 if (visibleRows.Count > 0)
                 {
                     rowProgress?.Report(visibleRows);

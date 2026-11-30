@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows.Media.Imaging;
 using PNCPKing.Core.Interfaces;
 using PNCPKing.Core.Models;
+using PNCPKing.Core.Quotations;
 using PNCPKing.Core.Search;
 using PNCPKing.Infrastructure.Services;
 using SearchParser = PNCPKing.Core.Search.SearchText;
@@ -887,6 +888,9 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
             _searchRowKeys.Clear();
         }
 
+        var observation = Line is { } item && _main.SelectedQuotationProject is { } project && project.Id == _projectId
+            ? QuotationItemObservation.Begin(_main.SearchJournal, _projectId, project.Name, item.Description, workspace, restart,
+                item.Line.PromptSet, item.Line.SearchText) : null;
         try
         {
             SearchSummary =
@@ -912,7 +916,7 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
                     restart,
                     progress,
                     rowProgress,
-                    _searchCancellation.Token)
+                    _searchCancellation.Token, observation)
                 .ConfigureAwait(true);
             if (searchGeneration != Volatile.Read(ref _searchGeneration))
             {
@@ -922,16 +926,23 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
             QueueSearchRows(state.Rows);
             await _searchResultBuffer.FlushAsync().ConfigureAwait(true);
             ApplyWorkspace(state, replaceRows: false);
+            if (!_searchCancellation.IsCancellationRequested) observation?.Finish(state.Workspace);
             SearchProgress = 100;
             StartDeferredSummary(workspace);
         }
         catch (OperationCanceledException)
         {
+            observation?.Fail();
             SearchSummary = "Pesquisa interrompida; o checkpoint do último contrato concluído foi preservado.";
             var state = await _itemSearch.LoadAsync(workspace, CancellationToken.None).ConfigureAwait(true);
             QueueSearchRows(state.Rows);
             await _searchResultBuffer.FlushAsync().ConfigureAwait(true);
             ApplyWorkspace(state, replaceRows: false);
+        }
+        catch
+        {
+            observation?.Fail();
+            throw;
         }
         finally
         {
