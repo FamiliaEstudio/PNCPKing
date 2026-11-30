@@ -115,7 +115,8 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
         CancellationToken cancellationToken = default,
         PncpRequestPriority priority = PncpRequestPriority.AdditionalBatches,
         int? maximumNetworkConcurrency = null,
-        bool localOnly = false)
+        bool localOnly = false,
+        bool observeLocalCoverage = false)
     {
         ArgumentNullException.ThrowIfNull(contract);
         ArgumentNullException.ThrowIfNull(prompts);
@@ -134,7 +135,7 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
         else if (localOnly)
         {
             return new ContractEvaluationResult(contract,
-                new Dictionary<Guid, IReadOnlyList<ItemSearchRow>>(), 0, 0, 0, 0, 0, 0) { IncompleteLocalCache = true };
+                new Dictionary<Guid, IReadOnlyList<ItemSearchRow>>(), 0, 0, 0, 0, 0, 0) { IncompleteLocalCache = observeLocalCoverage };
         }
         else
         {
@@ -205,7 +206,6 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
             }
         }
 
-        var missingLocalPrice = 0;
         var resultByItem = new ConcurrentDictionary<long, CachedItemResults>();
         var itemsToHydrate = matches.Values
             .Select(value => value.Item)
@@ -230,11 +230,7 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
                 return;
             }
 
-            if (localOnly)
-            {
-                Interlocked.Exchange(ref missingLocalPrice, 1);
-                return;
-            }
+            if (localOnly) return;
 
             await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -333,7 +329,11 @@ public sealed class ItemSearchSessionService : IAsyncDisposable
             listFromCache,
             actualCalls.ItemListCalls,
             actualCalls.ItemResultCalls,
-            actualCalls.FailedCalls) { IncompleteLocalCache = missingLocalPrice != 0 };
+            actualCalls.FailedCalls)
+        {
+            // Both collections already belong to this completed evaluation. Short circuit on the ordinary path.
+            IncompleteLocalCache = observeLocalCoverage && resultByItem.Count < itemsToHydrate.Length
+        };
     }
 
     public async Task<StalePriceRevalidationResult> RevalidateStaleMatchesAsync(

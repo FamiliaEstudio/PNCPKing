@@ -83,6 +83,23 @@ public sealed partial class QuotationItemSearchTests
     }
 
     [Fact]
+    public async Task MissingCacheSignalIsOnlyProducedForAnObservedItemSearch()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        var contract = Contract(1);
+        await db.Repository.UpsertContractsAsync([contract]);
+        var client = new CountingClient();
+        await using var search = new ItemSearchSessionService(client, db.Repository, Path.Combine(db.Directory, "work.db"));
+        var prompt = new ContractItemPrompt(Guid.NewGuid(), PromptMatchLevel.Restrictive, "agulha");
+        var normal = await search.EvaluateContractAsync(contract, [prompt], default, localOnly: true);
+        var observed = await search.EvaluateContractAsync(contract, [prompt], default, localOnly: true, observeLocalCoverage: true);
+        Assert.False(normal.IncompleteLocalCache);
+        Assert.True(observed.IncompleteLocalCache);
+        Assert.Equal(normal.MatchedItems, observed.MatchedItems);
+        Assert.Equal(0, client.ItemListCalls + client.ResultCalls);
+    }
+
+    [Fact]
     public async Task ArchivedCriteriaRemainOrderedAndContinuationPreservesTheOriginalSlot()
     {
         var journal = new QuotationSearchJournal();

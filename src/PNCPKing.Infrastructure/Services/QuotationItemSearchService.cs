@@ -244,7 +244,8 @@ public sealed class QuotationItemSearchService(
                         candidate.Contract,
                         [new ContractItemPrompt(workspace.LineId, level, workspace.SearchText)],
                         cancellationToken,
-                        localOnly: true)
+                        localOnly: true,
+                        observeLocalCoverage: observation != null)
                     .ConfigureAwait(false);
                 var matchedRows = evaluated.RowsByLine.TryGetValue(workspace.LineId, out var values)
                     ? values.Select(row => row with
