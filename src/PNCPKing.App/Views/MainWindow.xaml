@@ -439,6 +439,11 @@
                               VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True"
                               AutomationProperties.Name="Item da cotação"
                               ToolTip="Escolha o item antes de pesquisar. Carregar mais resultados mantém o item da busca iniciada.">
+                        <ComboBox.ItemContainerStyle>
+                            <Style TargetType="ComboBoxItem">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Description}" />
+                            </Style>
+                        </ComboBox.ItemContainerStyle>
                         <ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ComboBox.ItemsPanel>
                     </ComboBox>
                     <Button Content="Limpar" Click="ClearMainReportItem_Click" AutomationProperties.Name="Limpar item da busca" />
