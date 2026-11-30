@@ -36,6 +36,10 @@ public sealed class MainSearchReportTests
         var first = await sequence.LoadNextAsync(null, null, observation: run);
         var repeat = await sequence.LoadNextAsync(null, null, observation: run);
         Assert.Equal(first!.Rows, repeat!.Rows);
+        var singleItem = journal.Latest(project, a)!;
+        Assert.Equal(4, singleItem.Snapshot().Entries.Length);
+        Assert.Equal(3, singleItem.Snapshot().Entries[2].Count);
+        singleItem.SetNote("Nota facultativa do ensaio");
         run!.Close("Outra pesquisa iniciou.");
         async Task Next(Guid item, string label, string text, bool cacheComplete)
         {

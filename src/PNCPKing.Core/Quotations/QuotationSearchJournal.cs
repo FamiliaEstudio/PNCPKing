@@ -85,6 +85,12 @@ public sealed class QuotationSearchJournal
         lock (_gate)
         {
             if (!period.End.HasValue || !_periods.Remove(period)) return;
+            for (var node = _recent.First; node != null;)
+            {
+                var next = node.Next;
+                if (node.Value.Period == period && node.Value.MainEntries != null) _recent.Remove(node);
+                node = next;
+            }
             period.Entries.Clear(); period.LastByItem.Clear(); period.BySlot.Clear(); period.Notes.Clear();
         }
     }
@@ -157,6 +163,10 @@ public sealed class QuotationSearchJournal
                 entries[i] = new RecordedCriterion(group, filter) { InPeriod = true };
                 period.Entries.Add(entries[i]);
             }
+            group.MainEntries = entries;
+            group.Note = period.Notes.GetValueOrDefault(item, "");
+            period.LastByItem[item] = group;
+            Remember(group);
             return new MainRun(group, entries, query, criteria, cacheComplete);
         }
     }
@@ -220,6 +230,7 @@ public sealed class QuotationSearchJournal
         internal string Note = "";
         public string NoteText { get { lock (Owner._gate) return Note; } }
         internal SavedSearchPrompt[] Saved = [];
+        internal RecordedCriterion[]? MainEntries;
         internal DateTimeOffset Start { get; } = DateTimeOffset.Now;
         internal DateTimeOffset? LastActionEnd;
         internal RecordedCriterion? Entry { get; private set; }
@@ -254,13 +265,13 @@ public sealed class QuotationSearchJournal
             lock (Owner._gate)
             {
                 Note = Short(value, 240);
-                if (Period is { End: null } p && Entry?.InPeriod == true) p.Notes[ItemId] = Note;
+                if (Period is { End: null } p && (Entry?.InPeriod == true || MainEntries != null)) p.Notes[ItemId] = Note;
             }
         }
         public SearchReport Snapshot()
         {
             lock (Owner._gate) return new(ProjectId, Project, Start, LastActionEnd ?? Period?.End ?? DateTimeOffset.Now, 0,
-                Entry is { } entry ? [entry.Snapshot()] : [], new Dictionary<Guid, string> { [ItemId] = Note });
+                MainEntries?.Select(e => e.Snapshot()).ToArray() ?? (Entry is { } entry ? [entry.Snapshot()] : []), new Dictionary<Guid, string> { [ItemId] = Note });
         }
     }
 
