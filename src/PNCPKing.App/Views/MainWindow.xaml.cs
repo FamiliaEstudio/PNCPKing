@@ -21,16 +21,21 @@ public partial class MainWindow : Window
 
     private void ToggleSearchTracking_Click(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.SelectedQuotationProject is not { } project) return;
+        if (_viewModel.SelectedQuotationProject is not { } project || sender is not CheckBox box) return;
         var journal = _viewModel.SearchJournal;
-        if (journal.Stop(project.Id) is not null)
-            new QuotationSearchReportWindow(this, journal, project.Id).ShowDialog();
-        else if (!journal.Start(project.Id, project.Name))
+        if (box.IsChecked == true)
         {
+            var started = journal.Start(project.Id, project.Name);
+            _viewModel.TrackingChanged();
+            if (started) return;
             MessageBox.Show(this, "Os quatro períodos desta sessão estão ocupados. Escolha um período para exportar ou descartar.", "Acompanhamento");
             new QuotationSearchReportWindow(this, journal, null).ShowDialog();
+            return;
         }
+
+        var frozen = journal.Stop(project.Id);
         _viewModel.TrackingChanged();
+        if (frozen != null) new QuotationSearchReportWindow(this, journal, project.Id).ShowDialog();
     }
     private void SearchPeriods_Click(object sender, RoutedEventArgs e)
     {

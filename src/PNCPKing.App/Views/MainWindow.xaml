@@ -452,7 +452,16 @@
                           ToolTip="Ao pesquisar ou carregar mais, repete as páginas de 50 até concluir todos os trechos. Desmarque para terminar após a página atual ou use Parar preços." />
                 <Button Content="Reiniciar pesquisa" Command="{Binding RestartItemSearchCommand}"
                         ToolTip="Cria uma nova rotação sem apagar o cache permanente." />
-                <Button Content="Parar preços" Command="{Binding StopItemSearchCommand}" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Parar preços" Command="{Binding StopItemSearchCommand}" VerticalAlignment="Center" />
+                    <StackPanel Margin="8,0,4,0" VerticalAlignment="Center" ToolTip="{Binding SearchTrackingHelp}">
+                        <CheckBox Content="Acompanhamento" IsChecked="{Binding IsTrackingQuotation, Mode=OneWay}"
+                                  IsEnabled="{Binding CanTrackQuotation}" Click="ToggleSearchTracking_Click"
+                                  AutomationProperties.HelpText="{Binding SearchTrackingHelp}" />
+                        <TextBlock Text="{Binding SearchTrackingScope}" MaxWidth="195" FontSize="11"
+                                   TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </StackPanel>
             </WrapPanel>
             <Grid Grid.Row="1">
                 <Grid.ColumnDefinitions>
@@ -751,7 +760,6 @@
                             <Button Content="Pesquisas por item ▾" Click="DropdownMenu_Click">
                                 <Button.ContextMenu>
                                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                                        <MenuItem Header="{Binding TrackingLabel}" Click="ToggleSearchTracking_Click" />
                                         <MenuItem Header="Períodos de pesquisa encerrados" Click="SearchPeriods_Click" />
                                         <MenuItem Header="Relatório avulso do item" Click="ItemReport_Click" />
                                     </ContextMenu>

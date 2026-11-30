@@ -413,6 +413,23 @@ public sealed class UiBindingTests
     }
 
     [Fact]
+    public void MainWindow_TrackingCheckboxStaysNextToStopAndLeavesReportLinksAvailable()
+    {
+        var view = LoadView("MainWindow.xaml");
+        XNamespace w = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var stop = Assert.Single(view.Descendants(w + "Button").Where(e => (string?)e.Attribute("Content") == "Parar preços"));
+        var box = Assert.Single(view.Descendants(w + "CheckBox").Where(e => (string?)e.Attribute("Content") == "Acompanhamento"));
+        Assert.Equal("{Binding StopItemSearchCommand}", (string?)stop.Attribute("Command"));
+        Assert.Equal("Horizontal", (string?)stop.Parent!.Attribute("Orientation"));
+        Assert.Equal(new[] { stop, box.Parent! }, stop.Parent.Elements());
+        Assert.Equal("{Binding IsTrackingQuotation, Mode=OneWay}", (string?)box.Attribute("IsChecked"));
+        Assert.Equal("{Binding CanTrackQuotation}", (string?)box.Attribute("IsEnabled"));
+        Assert.Single(view.Descendants().Where(e => (string?)e.Attribute("Click") == "ToggleSearchTracking_Click"));
+        Assert.Contains(view.Descendants(w + "MenuItem"), e => (string?)e.Attribute("Click") == "SearchPeriods_Click");
+        Assert.Contains(view.Descendants(w + "MenuItem"), e => (string?)e.Attribute("Click") == "ItemReport_Click");
+    }
+
+    [Fact]
     public void MainWindow_QuotationActions_AreGroupedInCompactMenus()
     {
         var document = LoadView("MainWindow.xaml");
