@@ -56,7 +56,7 @@ public sealed class MainSearchReportTests
         Assert.Equal([a,a,a,a,a,b], report.Entries.Select(e => e.ItemId));
         Assert.Equal(["inexistente","café","café","açúcar","açúcar","semretorno"], report.Entries.Select(e => e.Filter.Text));
         Assert.True(report.Entries[0].LocalZero);
-        Assert.Equal([0,3,3,0,3,0], report.Entries.Select(e => e.Count));
+        Assert.Equal([0,3,3,0,4,0], report.Entries.Select(e => e.Count));
         Assert.Equal(report.Entries[1].Results, report.Entries[2].Results);
         Assert.False(report.Entries[3].Started);
         Assert.False(report.Entries[3].LocalZero);

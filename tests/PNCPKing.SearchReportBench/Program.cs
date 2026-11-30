@@ -179,13 +179,13 @@ internal static partial class Program
 #endif
         pulse.Stop(); process.Refresh(); peak=Math.Max(peak,process.WorkingSet64); privatePeak=Math.Max(privatePeak,process.PrivateMemorySize64);
         var result = new { mode, round, items=count, databaseBytes=new FileInfo(path).Length, visible, documented, zeros, partial,
-            totalMs=ms, searchP95ms=P95(latencies), searchHeartbeatP95ms=searchPulse, searchHeartbeatMaxMs=searchMax,
+            latenciesMs=latencies, totalMs=ms, searchP95ms=P95(latencies), searchHeartbeatP95ms=searchPulse, searchHeartbeatMaxMs=searchMax,
             searchAllocated, initialWorkingSet=startMem, peakWorkingSet=peak, peakPrivate=privatePeak, searchSql, searchVfs, searchIo,
             exportMs, pdfBytes, exportSql=Measurements.Delta(Measurements.Sql(),beforeExport),
             exportVfs=Measurements.Delta(SqliteFileIo.Values(),exportVfs0), exportIo=Measurements.Delta(Measurements.ProcessIo(process),exportIo0), exportHeartbeatP95ms=P95(delays),
             exportHeartbeatMaxMs=delays.DefaultIfEmpty().Max(), heartbeatSamples=delays.Count };
         var json=JsonSerializer.Serialize(result);
         await File.WriteAllTextAsync(Path.Combine(dir,$"{mode}-{round}.json"),json);
-        Console.WriteLine(json);
+        Console.WriteLine($"Abrir item {mode} {round}: {count} itens, {visible} linhas, p95 {P95(latencies):F3} ms.");
     }
 }

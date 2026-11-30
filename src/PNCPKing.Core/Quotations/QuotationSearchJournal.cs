@@ -5,7 +5,10 @@ namespace PNCPKing.Core.Quotations;
 
 public sealed record DocumentedFilter(string Area, string Text, SearchGeoFilter Geography, DateOnly From,
     DateOnly To, SearchSort Sort, decimal? Minimum, decimal? Maximum, int BatchSize, bool MainPrices = false);
-public sealed record DocumentedResult(string Description, decimal? Value, DateOnly? Date, string Status);
+public readonly record struct DocumentedResult(string Description, long? ScaledValue, DateOnly? Date, string Status)
+{
+    public decimal? Value => DecimalScale.FromScaled(ScaledValue);
+}
 public sealed record SavedSearchPrompt(string Area, string Text);
 public sealed record SearchEntry(Guid ItemId, string Item, DocumentedFilter Filter, DateTimeOffset Time,
     bool Started, int Actions, bool Exhausted, string Limitation, int Count, DocumentedResult[] Results, SavedSearchPrompt[] Saved)
@@ -309,13 +312,13 @@ public sealed class QuotationSearchJournal
             lock (_group.Owner._gate)
             {
                 if (!_group.Open) return;
-                if (incompleteCache) Partial("Há cache local ausente ou desatualizado.");
+                if (incompleteCache && _limitation.Length == 0) _limitation = "Há cache local ausente ou desatualizado.";
                 _count += rows.Count - skip;
                 for (var i = skip; i < rows.Count && _results.Count < MaxPerCriterion; i++)
                 {
                     if (InPeriod && _group.Period!.RowCount >= MaxResults) break;
                     var row = rows[i];
-                    _results.Add(new(Short(row.Item.Description, 94), row.HomologatedUnitValue,
+                    _results.Add(new(Short(row.Item.Description, 94), row.Result?.HomologatedUnitValueScaled,
                         row.Result?.ResultDate, row.Result is { IsActive: false } ? "cancelado na origem" : ""));
                     if (InPeriod) _group.Period!.RowCount++;
                 }

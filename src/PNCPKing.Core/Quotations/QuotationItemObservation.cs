@@ -8,7 +8,7 @@ public sealed class QuotationItemObservation
     private readonly QuotationSearchJournal.RecordedCriterion _entry;
     private readonly QuotationItemSearchCheckpoint? _previous;
     private readonly DocumentedFilter _requested;
-    private bool _bound;
+    private bool _bound, _missingCacheSeen;
     private QuotationItemObservation(QuotationSearchJournal.RecordedCriterion entry, QuotationItemSearchCheckpoint? previous, DocumentedFilter requested)
         => (_entry, _previous, _requested) = (entry, previous, requested);
 
@@ -42,18 +42,25 @@ public sealed class QuotationItemObservation
         catch (Exception) { return null; } // A reporting failure must never prevent the user's search.
     }
 
-    private static DocumentedFilter Definition(QuotationItemSearchWorkspace w) => new(w.Slot switch
+    private static string Area(ItemSearchPromptSlot slot) => slot switch
     {
         ItemSearchPromptSlot.Restrictive => "Item · restritivo", ItemSearchPromptSlot.Intermediate => "Item · intermediário",
         ItemSearchPromptSlot.Broad => "Item · amplo", _ => "Item · personalizado"
-    }, w.SearchText, w.GeoFilter, w.StartDate, w.EndDate, w.Sort, w.MinimumUnitPrice, w.MaximumUnitPrice, w.BatchCount);
+    };
+
+    private static DocumentedFilter Definition(QuotationItemSearchWorkspace w) => new(Area(w.Slot), w.SearchText,
+        w.GeoFilter, w.StartDate, w.EndDate, w.Sort, w.MinimumUnitPrice, w.MaximumUnitPrice, w.BatchCount);
+
+    private bool Matches(QuotationItemSearchWorkspace w) => _requested.Area == Area(w.Slot) &&
+        _requested.Text == w.SearchText && _requested.Geography == w.GeoFilter &&
+        _requested.From == w.StartDate && _requested.To == w.EndDate && _requested.Sort == w.Sort &&
+        _requested.Minimum == w.MinimumUnitPrice && _requested.Maximum == w.MaximumUnitPrice && _requested.BatchSize == w.BatchCount;
 
     public void Bind(QuotationItemSearchWorkspace actual)
     {
         try
         {
-            var def = Definition(actual);
-            _bound = _requested == def;
+            _bound = Matches(actual);
             if (!_bound) _entry.Partial("Parâmetros aplicados divergiram do pedido. Retorno sem atribuição.");
             else if (_previous != actual.Checkpoint &&
                      (actual.Checkpoint.ContractsExamined > 0 || actual.Checkpoint.CandidateSetExhausted || actual.Checkpoint.Cursor != null))
@@ -64,14 +71,19 @@ public sealed class QuotationItemObservation
 
     public void Deliver(IReadOnlyList<ItemSearchRow> rows, bool incompleteCache)
     {
-        try { if (_bound) _entry.Rows(rows, incompleteCache); }
+        if (!_bound || (rows.Count == 0 && (!incompleteCache || _missingCacheSeen))) return;
+        try
+        {
+            _entry.Rows(rows, incompleteCache && !_missingCacheSeen);
+            _missingCacheSeen |= incompleteCache;
+        }
         catch (Exception) { Fail(); }
     }
     public void UncertainPage() => _entry.Partial("Página vazia com continuação indicada.");
     public void Finish(QuotationItemSearchWorkspace actual)
     {
         if (!_bound) return;
-        if (_requested != Definition(actual)) _entry.Partial("O recorte se alterou durante a conclusão.");
+        if (!Matches(actual)) _entry.Partial("O recorte se alterou durante a conclusão.");
         _entry.End(actual.Checkpoint.CandidateSetExhausted, actual.Checkpoint);
     }
     public void Fail() => _entry.Partial("A execução foi interrompida ou não pôde ser confirmada.");
