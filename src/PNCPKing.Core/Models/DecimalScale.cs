@@ -71,6 +71,11 @@ public static class QuotationMoney
                 "O fator de conversão deve ser maior que zero.");
         }
 
+        if (value > long.MaxValue / 1_000_000m)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value), "O fator de conversão é grande demais.");
+        }
+
         var scaled = value * 1_000_000m;
         if (scaled != decimal.Truncate(scaled))
         {

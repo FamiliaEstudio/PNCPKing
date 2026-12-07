@@ -269,7 +269,13 @@ public sealed class QuotationPriceDisplayRow(
             return inverse.ToString("0.######");
         }
     }
-    public string PriceDivisorText => PriceDivisorInput.Length > 0 ? PriceDivisorInput : $"Legado × {ConversionFactor:0.######}";
+    public string PriceMultiplierInput => PriceDivisor is null or 1m ? ConversionFactor.ToString("0.######") : string.Empty;
+    public string PriceConversionText => PriceDivisor switch
+    {
+        null when ConversionFactor != 1m => $"× {ConversionFactor:0.######}",
+        { } divisor when divisor != 1m => $"÷ {divisor:0.######}",
+        _ => "1"
+    };
     public string PriceDivisorPrompt => PriceDivisorInput.Length > 0
         ? "Dividir o preço original por (positivo, até seis casas decimais):"
         : $"Conversão existente: multiplicar por {ConversionFactor:0.######}. " +
