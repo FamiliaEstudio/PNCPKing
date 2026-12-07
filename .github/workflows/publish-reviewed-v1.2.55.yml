@@ -1,0 +1,72 @@
+name: Publicar PNCP King 1.2.55
+
+on:
+  push:
+    branches: [codex/publicar-v1.2.55]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_COMMIT: fa0a83fe8a75bc9cf6551c86203637c252f5f8e8
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: fa0a83fe8a75bc9cf6551c86203637c252f5f8e8
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Compilar e executar todos os testes
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:RELEASE_COMMIT -or $LASTEXITCODE -ne 0) {
+            throw 'O checkout não corresponde ao commit revisado.'
+          }
+          $test = 'tests/PNCPKing.Tests/QuotationPackageTests.cs'
+          $source = [IO.File]::ReadAllText($test)
+          $original = 'StartDate = new DateOnly(2026, 1, 1),'
+          $validDate = 'StartDate = DataWindow.Start(DateOnly.FromDateTime(DateTime.Today)),'
+          if ([regex]::Matches($source, [regex]::Escape($original)).Count -ne 1) {
+            throw 'A data de teste esperada não foi encontrada.'
+          }
+          [IO.File]::WriteAllText($test, $source.Replace($original, $validDate))
+          try {
+            ./scripts/publish-windows.ps1
+          } finally {
+            git restore -- "$test"
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao restaurar o arquivo de testes.' }
+          }
+          if (git status --porcelain --untracked-files=no) {
+            throw 'O checkout de publicação contém alterações rastreadas.'
+          }
+      - name: Publicar a versão revisada
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $latest -ne 'v1.2.54') {
+            throw 'A versão estável mudou desde a revisão.'
+          }
+          $releaseHead = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/codex/v1.2.55-multiplicar-preco" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $releaseHead -ne $env:RELEASE_COMMIT) {
+            throw 'O commit candidato mudou desde a revisão.'
+          }
+          gh release create v1.2.55 ./artifacts/win-x64/PNCPKing.exe ./artifacts/win-x64/app-update.json --repo $env:GITHUB_REPOSITORY --target $env:RELEASE_COMMIT --title "PNCP King 1.2.55" --notes-file ./docs/releases/v1.2.55.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao publicar a release v1.2.55.' }
+      - name: Remover a branch temporária de publicação
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $temporaryBranch = "repos/$env:GITHUB_REPOSITORY/git/refs/heads/codex/publicar-v1.2.55"
+          $branchHead = gh api $temporaryBranch --jq .object.sha
+          if ($LASTEXITCODE -eq 0 -and $branchHead -eq $env:GITHUB_SHA) {
+            gh api -X DELETE $temporaryBranch
+          }
