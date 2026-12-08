@@ -90,6 +90,92 @@ public sealed class QuotationDuplicatePriceCostTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public async Task ConfirmLatestManualBasketsReusesPricesAndCommitsOnlyChangedItems()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        var factory = new TraceFactory(db.Repository.DatabasePath);
+        var repo = new SqliteQuotationRepository(factory);
+        var service = new QuotationService(repo, new QuotationAnalyzer());
+        var project = await repo.CreateProjectAsync("Confirmação em lote");
+        var expected = new Dictionary<Guid, string>();
+        var warnings = new Dictionary<Guid, string>();
+        const string auto = "a||b||c";
+        for (var i = 0; i < 120; i++)
+        {
+            var id = Guid.NewGuid();
+            var prices = new[] { "a", "b", "c" }.Select((key, index) => new QuotationReference
+            {
+                Id = key, LineId = id, ContractId = $"11222333000181-1-{index + 1:D6}/2026",
+                ItemNumber = 1, ResultSequence = 1, UnitPrice = 10, ItemDescription = "Café", ItemUnit = "un"
+            }).ToArray();
+            await repo.SaveSampleAsync(project.Id, id, new("Café", 10, "un", null, null), prices);
+            if (i >= 110)
+            {
+                await repo.ConfirmBasketAsync(id, auto);
+                continue;
+            }
+            var older = await repo.SaveManualBasketAsync(id, null, "Z", ["a", "b", "c"]);
+            var latest = await repo.SaveManualBasketAsync(id, null, "A", i < 100 ? ["a", "b", "c"] : ["a"]);
+            if (i == 0) await repo.SaveManualBasketAsync(id, older.Id, "Editada depois", ["b", "c"]);
+            await repo.ConfirmBasketAsync(id, i == 99 ? latest.Key : i % 2 == 0 ? older.Key : auto);
+            if (i < 99) expected.Add(id, latest.Key);
+            if (i >= 100) warnings.Add(id, latest.Key);
+        }
+        var foreign = await repo.CreateProjectAsync("Outra cotação");
+        var foreignLine = await repo.CreateLineAsync(foreign.Id, new("Outro", 1, "un", null, null));
+        var report = await service.GetReportAsync(project.Id);
+        await using var observer = new SqliteConnection($"Data Source={db.Repository.DatabasePath};Pooling=False");
+        await observer.OpenAsync();
+        using var query = observer.CreateCommand();
+        async Task<long> Version()
+        {
+            query.CommandText = "PRAGMA data_version;";
+            return Convert.ToInt64(await query.ExecuteScalarAsync());
+        }
+        var before = await Version();
+        var changes = await factory.Measure("confirmar regulares em 120 itens",
+            () => service.ConfirmLatestManualBasketsAsync(report, false), 1, 1, 99, output, new HashSet<Guid>());
+        Assert.Equal(expected.OrderBy(p => p.Key), changes.OrderBy(p => p.Key));
+        Assert.Equal(before + 1, await Version());
+        report = await service.GetReportAsync(project.Id);
+        Assert.All(report.Lines.Where(item => item.LatestManualBasket is null),
+            item => Assert.Equal(auto, item.Line.SelectedBasketKey));
+        Assert.False((await repo.GetLineAsync(foreign.Id, foreignLine.Id))!.SelectionConfirmed);
+        var accepted = await factory.Measure("confirmar dez ressalvas",
+            () => service.ConfirmLatestManualBasketsAsync(report, true), 1, 1, 10, output);
+        Assert.Equal(warnings.OrderBy(p => p.Key), accepted.OrderBy(p => p.Key));
+        report = await service.GetReportAsync(project.Id);
+        before = await Version();
+        Assert.Empty(await factory.Measure("repetir lote",
+            () => service.ConfirmLatestManualBasketsAsync(report, true), 1, 1, 0, output));
+        Assert.Equal(before, await Version());
+
+        var changedLine = expected.Keys.First();
+        await repo.SaveManualBasketAsync(changedLine, null, "Nova com ressalva", ["a"]);
+        before = await Version();
+        await Assert.ThrowsAsync<System.Data.DBConcurrencyException>(() => service.ConfirmLatestManualBasketsAsync(report, true));
+        Assert.Equal(before, await Version());
+        Assert.False((await repo.GetLineAsync(project.Id, changedLine))!.SelectionConfirmed);
+
+        await repo.SaveManualBasketAsync(expected.Keys.Skip(1).First(), null, "Outra nova", ["a", "b", "c"]);
+        report = await service.GetReportAsync(project.Id);
+        query.CommandText = """
+            CREATE TABLE attempted_confirmation (id TEXT);
+            CREATE TRIGGER interrupt_batch BEFORE UPDATE OF selected_basket_key ON quotation_lines
+            BEGIN
+                SELECT RAISE(ABORT, 'Falha simulada') WHERE EXISTS(SELECT 1 FROM attempted_confirmation);
+                INSERT INTO attempted_confirmation VALUES(NEW.id);
+            END;
+            """;
+        await query.ExecuteNonQueryAsync();
+        before = await Version();
+        await Assert.ThrowsAsync<SqliteException>(() => service.ConfirmLatestManualBasketsAsync(report, true));
+        Assert.Equal(before, await Version());
+        query.CommandText = "SELECT COUNT(*) FROM attempted_confirmation;";
+        Assert.Equal(0L, await query.ExecuteScalarAsync());
+    }
+
     [Theory]
     [InlineData(1, 1)]
     [InlineData(451, 1)]

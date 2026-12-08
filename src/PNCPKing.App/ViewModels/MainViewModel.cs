@@ -4867,7 +4867,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                      ToggleAggressiveNationalPriceIndexCommand,
                      UseQuotationSampleCommand, UpdateQuotationSampleCommand,
                      AdjustQuotationWeightsCommand,
-                     ConfirmQuotationBasketCommand, ExportQuotationCommand,
+                     ConfirmQuotationBasketCommand, ConfirmLatestManualBasketsCommand, ExportQuotationCommand,
                      ExportQuotationWithoutEvidenceCommand, ExportQuotationWordCommand, ExportQuotationPriceWordCommand,
                      ExportQuotationPackageCommand, ImportQuotationPackageCommand,
                      PreviousQuotationBasketPageCommand, NextQuotationBasketPageCommand,

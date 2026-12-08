@@ -59,6 +59,7 @@ public sealed partial class MainViewModel
     public ICommand UpdateQuotationSampleCommand { get; private set; } = null!;
     public ICommand AdjustQuotationWeightsCommand { get; private set; } = null!;
     public ICommand ConfirmQuotationBasketCommand { get; private set; } = null!;
+    public ICommand ConfirmLatestManualBasketsCommand { get; private set; } = null!;
     public ICommand ExportQuotationCommand { get; private set; } = null!;
     public ICommand ExportQuotationWithoutEvidenceCommand { get; private set; } = null!;
     public ICommand ExportQuotationWordCommand { get; private set; } = null!;
@@ -115,10 +116,13 @@ public sealed partial class MainViewModel
         get => _selectedQuotationLine;
         set
         {
+            var previousId = _selectedQuotationLine?.Line.Id;
             if (SetProperty(ref _selectedQuotationLine, value))
             {
-                QuotationBasketPage = 1;
-                BindSelectedQuotationLine();
+                var chosen = previousId != value?.Line.Id && value?.Line.SelectionConfirmed == true &&
+                    value.Analysis.SelectedBasket is { IsManual: true } manual ? manual.Key : null;
+                QuotationBasketPage = chosen is null ? 1 : FindQuotationBasketPage(chosen);
+                BindSelectedQuotationLine(chosen);
                 NotifyCommands();
             }
         }
@@ -241,7 +245,9 @@ public sealed partial class MainViewModel
             () => !IsFileBusy && SelectedQuotationLine is not null && SelectedQuotationProject is not null);
         ConfirmQuotationBasketCommand = new AsyncRelayCommand(
             ConfirmSelectedBasketAsync,
-            () => !IsFileBusy && SelectedQuotationLine is not null && SelectedQuotationBasket is not null);
+            () => !IsFileBusy && SelectedQuotationLine?.Line.ProjectId == SelectedQuotationProject?.Id &&
+                  SelectedQuotationBasket is not null && _quotationItemWindow?.ViewModel.IsInteracting != true);
+        ConfirmLatestManualBasketsCommand = new AsyncRelayCommand(ConfirmLatestManualBasketsAsync, CanUseLoadedQuotationReport);
         ExportQuotationCommand = new AsyncRelayCommand(
             () => ExportQuotationAsync(includeEvidence: true),
             () => !IsAnyAggressivePncpMode && !IsFileBusy && !IsDocumentBusy &&
@@ -250,8 +256,8 @@ public sealed partial class MainViewModel
             () => ExportQuotationAsync(includeEvidence: false),
             () => !IsAnyAggressivePncpMode && !IsFileBusy && !IsDocumentBusy &&
                   SelectedQuotationProject is not null && QuotationLines.Count > 0);
-        ExportQuotationWordCommand = new AsyncRelayCommand(() => ExportQuotationWordAsync(false), CanExportQuotationWord);
-        ExportQuotationPriceWordCommand = new AsyncRelayCommand(() => ExportQuotationWordAsync(true), CanExportQuotationWord);
+        ExportQuotationWordCommand = new AsyncRelayCommand(() => ExportQuotationWordAsync(false), CanUseLoadedQuotationReport);
+        ExportQuotationPriceWordCommand = new AsyncRelayCommand(() => ExportQuotationWordAsync(true), CanUseLoadedQuotationReport);
         ExportQuotationPackageCommand = new AsyncRelayCommand(
             ExportQuotationPackageAsync,
             () => !IsFileBusy && !IsPriceBusy && !IsDocumentBusy &&
@@ -451,6 +457,8 @@ public sealed partial class MainViewModel
                 or nameof(QuotationItemViewModel.IsInteracting))
             {
                 ((AsyncRelayCommand)ToggleQuotationMedicationCommand).NotifyCanExecuteChanged();
+                ((AsyncRelayCommand)ConfirmLatestManualBasketsCommand).NotifyCanExecuteChanged();
+                ((AsyncRelayCommand)ConfirmQuotationBasketCommand).NotifyCanExecuteChanged();
                 ((AsyncRelayCommand)ExportQuotationWordCommand).NotifyCanExecuteChanged();
                 ((AsyncRelayCommand)ExportQuotationPriceWordCommand).NotifyCanExecuteChanged();
             }
@@ -466,6 +474,8 @@ public sealed partial class MainViewModel
             if (!_disposed && _quotationWordReport is null && SelectedQuotationProject is { } selected)
                 _ = LoadQuotationProjectAsync(selected.Id);
             ((AsyncRelayCommand)ToggleQuotationMedicationCommand).NotifyCanExecuteChanged();
+            ((AsyncRelayCommand)ConfirmLatestManualBasketsCommand).NotifyCanExecuteChanged();
+            ((AsyncRelayCommand)ConfirmQuotationBasketCommand).NotifyCanExecuteChanged();
             ((AsyncRelayCommand)ExportQuotationWordCommand).NotifyCanExecuteChanged();
             ((AsyncRelayCommand)ExportQuotationPriceWordCommand).NotifyCanExecuteChanged();
             if (window.ReturnFocusToOwnerOnClose)
@@ -777,7 +787,7 @@ public sealed partial class MainViewModel
         ((AsyncRelayCommand)ExportQuotationPriceWordCommand).NotifyCanExecuteChanged();
     }
 
-    private bool CanExportQuotationWord() =>
+    private bool CanUseLoadedQuotationReport() =>
         _quotationWordReport is { Lines.Count: > 0 } report && report.Project.Id == SelectedQuotationProject?.Id &&
         !IsFileBusy && !IsPriceBusy && !IsDocumentBusy && !IsForegroundBusy &&
         !IsQuotationAutomationRunning && !IsAnyAggressivePncpMode &&
@@ -786,7 +796,7 @@ public sealed partial class MainViewModel
 
     private async Task ExportQuotationWordAsync(bool includePrices)
     {
-        if (!CanExportQuotationWord() || _quotationWordReport is not { } report) return;
+        if (!CanUseLoadedQuotationReport() || _quotationWordReport is not { } report) return;
         var tableNumber = includePrices ? "9.1" : "1.1";
         QuotationWordExportOptions? options = null;
         if (!includePrices)
@@ -804,7 +814,7 @@ public sealed partial class MainViewModel
         };
         if (dialog.ShowDialog() != true) return;
         // Do not export a report replaced or invalidated while a dialog was open.
-        if (!CanExportQuotationWord() || !ReferenceEquals(report, _quotationWordReport)) return;
+        if (!CanUseLoadedQuotationReport() || !ReferenceEquals(report, _quotationWordReport)) return;
         IsFileBusy = true;
         try
         {
@@ -1817,6 +1827,7 @@ public sealed partial class MainViewModel
                     validRows.Select(row => row.Source).ToArray())
                 .ConfigureAwait(true);
             await ShowSavedManualBasketAsync(saved.Analysis, saved.Basket.Key).ConfigureAwait(true);
+            SelectAddedPncpPrice(RowKey(validRows[0]));
             SelectedResultsWorkspace = ResultsWorkspace.Quotations;
             StatusText =
                 $"Cesta manual \"{saved.Basket.Name}\" salva com " +
@@ -1945,22 +1956,139 @@ public sealed partial class MainViewModel
         var line = SelectedQuotationLine;
         var basket = SelectedQuotationBasket;
         var project = SelectedQuotationProject;
-        if (line is null || basket is null || project is null)
+        if (line is null || basket is null || line.Line.ProjectId != project?.Id)
         {
             return;
         }
 
+        IsFileBusy = true;
+        StatusText = "Confirmando cesta…";
         try
         {
-            if (!await ConfirmBasketWithWarningAsync(line.Analysis, basket.Key).ConfigureAwait(true)) return;
-            await LoadQuotationProjectAsync(project.Id, line.Line.Id).ConfigureAwait(true);
-            SelectQuotationBasket(basket.Key);
+            if (!await ConfirmBasketWithWarningAsync(line.Analysis, basket.Key).ConfigureAwait(true))
+            {
+                StatusText = "Confirmação cancelada.";
+                return;
+            }
+            ShowSavedQuotationItem(line.Analysis.WithConfirmedBasket(basket.Key), basket.Key);
             StatusText = $"Cesta confirmada para {line.Line.EffectiveDisplayName}.";
         }
         catch (Exception exception)
         {
+            StatusText = "Falha ao confirmar a cesta.";
             await DiagnosticEmailDialog.ShowErrorAsync(exception, exception.Message, "Confirmar cesta");
         }
+        finally { IsFileBusy = false; }
+    }
+
+    private async Task ConfirmLatestManualBasketsAsync()
+    {
+        if (_quotationWordReport is not { } report || SelectedQuotationProject?.Id != report.Project.Id) return;
+        var projectId = report.Project.Id;
+        IsFileBusy = true;
+        StatusText = "Confirmando as últimas cestas manuais…";
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                var pending = report.Lines.Where(item => item.NeedsLatestManualConfirmation).ToArray();
+                var warnings = pending.Where(item => !item.LatestManualBasket!.IsValid).ToArray();
+                var includeWarnings = false;
+                if (warnings.Length > 0)
+                {
+                    var examples = string.Join("\n", warnings.Take(5).Select(item =>
+                        $"{item.Line.EffectiveDisplayName} — {item.LatestManualBasket!.ValidationMessage}"));
+                    if (warnings.Length > 5) examples += $"\nE mais {warnings.Length - 5:N0} item(ns) com ressalva.";
+                    var answer = MessageBox.Show(
+                        $"{warnings.Length:N0} cesta(s) têm ressalva.\n\n{examples}\n\n" +
+                        "Sim confirma também essas cestas. Não confirma somente as regulares. Cancelar encerra a operação.",
+                        "Confirmar últimas cestas manuais", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning,
+                        MessageBoxResult.Cancel);
+                    if (answer == MessageBoxResult.Cancel)
+                    {
+                        StatusText = "Confirmação em lote cancelada.";
+                        return;
+                    }
+                    includeWarnings = answer == MessageBoxResult.Yes;
+                }
+                try
+                {
+                    var changed = await Task.Run(() => _quotationService.ConfirmLatestManualBasketsAsync(report, includeWarnings));
+                    if (SelectedQuotationProject?.Id != projectId) return;
+                    if (changed.Count > 0)
+                    {
+                        var updates = pending.Where(item => changed.ContainsKey(item.Line.Id))
+                            .ToDictionary(item => item.Line.Id, item => item.WithConfirmedBasket(changed[item.Line.Id]));
+                        ApplyQuotationBasketChanges(projectId, updates);
+                    }
+                    var withoutManual = report.Lines.Count(item => item.LatestManualBasket is null);
+                    StatusText = $"{changed.Count:N0} cesta(s) confirmada(s) · " +
+                        $"{report.Lines.Count - withoutManual - pending.Length:N0} já confirmada(s) · " +
+                        $"{withoutManual:N0} item(ns) sem cesta manual · " +
+                        $"{(includeWarnings ? 0 : warnings.Length):N0} ressalva(s) pendente(s).";
+                    return;
+                }
+                catch (System.Data.DBConcurrencyException) when (attempt == 0)
+                {
+                    // An edit since the preview may have changed which basket needs consent.
+                    report = await Task.Run(() => _quotationService.GetReportAsync(projectId));
+                    if (SelectedQuotationProject?.Id != projectId) return;
+                    ApplyQuotationReport(report, SelectedQuotationLine?.Line.Id);
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            StatusText = "Falha ao confirmar as cestas manuais.";
+            await DiagnosticEmailDialog.ShowErrorAsync(exception, exception.Message, "Confirmar últimas cestas manuais");
+        }
+        finally { IsFileBusy = false; }
+    }
+
+    internal void ShowSavedQuotationItem(QuotationLineAnalysis analysis, string basketKey, string? addedPncpPriceId = null)
+    {
+        ApplyQuotationBasketChanges(analysis.Line.ProjectId,
+            new Dictionary<Guid, QuotationLineAnalysis> { [analysis.Line.Id] = analysis }, basketKey);
+        if (addedPncpPriceId is not null && SelectedQuotationLine?.Line.Id == analysis.Line.Id &&
+            SelectedQuotationBasket?.Key == basketKey) SelectAddedPncpPrice(addedPncpPriceId);
+    }
+
+    private void ApplyQuotationBasketChanges(Guid projectId, IReadOnlyDictionary<Guid, QuotationLineAnalysis> updates,
+        string? preferredBasketKey = null)
+    {
+        if (_quotationItemWindow?.ViewModel is { } item && item.ProjectId == projectId &&
+            updates.TryGetValue(item.LineId, out var open))
+            item.ShowBasketSelection(open, preferredBasketKey ?? open.Line.SelectedBasketKey);
+        if (SelectedQuotationProject?.Id != projectId) return;
+        var selectedId = SelectedQuotationLine?.Line.Id;
+        var report = _quotationWordReport;
+        for (var index = 0; index < QuotationLines.Count; index++)
+        {
+            var row = QuotationLines[index];
+            if (!updates.TryGetValue(row.Line.Id, out var updated)) continue;
+            var wasResolved = row.Status == "Resolvido";
+            if (ReferenceEquals(row.Analysis.Baskets, updated.Baskets))
+                row.UpdateConfirmation(updated);
+            else
+            {
+                row = new QuotationLineDisplay(updated, report?.Project.Organization);
+                QuotationLines[index] = row;
+                if (selectedId == row.Line.Id) SelectedQuotationLine = row;
+            }
+            _resolvedQuotationLines += (row.Status == "Resolvido" ? 1 : 0) - (wasResolved ? 1 : 0);
+        }
+        if (selectedId is Guid id && updates.TryGetValue(id, out var selected))
+        {
+            var key = preferredBasketKey ?? selected.Line.SelectedBasketKey;
+            if (key is not null && SelectedQuotationBasket?.Key != key) SelectQuotationBasket(key);
+            foreach (var basket in QuotationBaskets) basket.WasPreviouslySelected = basket.Key == selected.Line.SelectedBasketKey;
+        }
+        if (report?.Project.Id == projectId)
+        {
+            _quotationWordReport = report with { Lines = report.Lines.Select(line => updates.GetValueOrDefault(line.Line.Id) ?? line).ToArray() };
+            UpdateQuotationSummary(_quotationWordReport);
+        }
+        NotifyCommands();
     }
 
     internal async Task<bool> ConfirmBasketWithWarningAsync(QuotationLineAnalysis analysis, string basketKey)
@@ -1972,7 +2100,7 @@ public sealed partial class MainViewModel
                 "A cesta poderá ser exportada, e a planilha registrará esta ressalva. Deseja confirmar?",
                 "Confirmar cesta manual com ressalva", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return false;
-        await _quotationService.ConfirmBasketAsync(analysis, basketKey).ConfigureAwait(true);
+        await Task.Run(() => _quotationService.ConfirmBasketAsync(analysis, basketKey)).ConfigureAwait(true);
         return true;
     }
 
@@ -1983,7 +2111,7 @@ public sealed partial class MainViewModel
         if (analysis?.Baskets.FirstOrDefault(value => value.Key == basketKey) is { IsManual: true })
         {
             if (await ConfirmBasketWithWarningAsync(analysis, basketKey).ConfigureAwait(true))
-                analysis = analysis with { Line = analysis.Line with { SelectedBasketKey = basketKey, SelectionConfirmed = true } };
+                analysis = analysis.WithConfirmedBasket(basketKey);
         }
         return analysis;
     }
@@ -2017,19 +2145,31 @@ public sealed partial class MainViewModel
 
     private async Task ReloadSavedManualBasketAsync(Guid projectId, Guid lineId, string basketKey)
     {
-        await ConfirmManualBasketAfterSaveAsync(projectId, lineId, basketKey).ConfigureAwait(true);
-        await LoadQuotationProjectAsync(projectId, lineId).ConfigureAwait(true);
-        SelectQuotationBasket(basketKey);
+        var analysis = await ConfirmManualBasketAfterSaveAsync(projectId, lineId, basketKey).ConfigureAwait(true);
+        if (analysis is null || SelectedQuotationProject?.Id != projectId) return;
+        if (QuotationLines.Any(row => row.Line.Id == lineId))
+            ShowSavedQuotationItem(analysis, basketKey);
+        else
+        {
+            await LoadQuotationProjectAsync(projectId, lineId).ConfigureAwait(true);
+            SelectQuotationBasket(basketKey);
+        }
     }
 
     private void SelectQuotationBasket(string basketKey)
     {
-        var baskets = SelectedQuotationLine?.Analysis.Baskets;
-        if (baskets is null) return;
-        var index = baskets.ToList().FindIndex(value => value.Key == basketKey);
-        if (index < 0) return;
-        ChangeQuotationBasketPage(index / QuotationBasketPageSize + 1);
-        SelectedQuotationBasket = QuotationBaskets.FirstOrDefault(value => value.Key == basketKey);
+        var page = FindQuotationBasketPage(basketKey);
+        if (page != QuotationBasketPage) ChangeQuotationBasketPage(page);
+        if (QuotationBaskets.FirstOrDefault(value => value.Key == basketKey) is { } found)
+            SelectedQuotationBasket = found;
+    }
+
+    private int FindQuotationBasketPage(string key)
+    {
+        if (SelectedQuotationLine?.Analysis.Baskets is { } baskets)
+            for (var i = 0; i < baskets.Count; i++)
+                if (baskets[i].Key == key) return i / QuotationBasketPageSize + 1;
+        return 1;
     }
 
     public async Task SetSelectedBasketAggregationMethodAsync(
@@ -2503,7 +2643,7 @@ public sealed partial class MainViewModel
         await completion.Task.ConfigureAwait(true);
     }
 
-    private void BindSelectedQuotationLine()
+    private void BindSelectedQuotationLine(string? chosenKey = null)
     {
         QuotationReferences.ReplaceAll(
             SelectedQuotationLine?.Analysis.References
@@ -2511,7 +2651,7 @@ public sealed partial class MainViewModel
                 .ThenByDescending(reference => reference.Adequacy.Total)
                 .Select(reference => new QuotationReferenceDisplay(reference)) ?? []);
 
-        BindQuotationBasketPage();
+        BindQuotationBasketPage(chosenKey);
         RebuildVisibleQuotationReferences();
         OnPropertyChanged(nameof(QuotationBasketPageSummary));
     }
@@ -2592,6 +2732,16 @@ public sealed partial class MainViewModel
         }
 
         await ReloadSavedManualBasketAsync(project.Id, line.Line.Id, preferredBasketKey).ConfigureAwait(true);
+        if (include && row.Source.Source == QuotationReferenceSource.PncpIncisoII &&
+            SelectedQuotationLine?.Line.Id == line.Line.Id && SelectedQuotationBasket?.Key == preferredBasketKey)
+            SelectAddedPncpPrice(row.Id);
+    }
+
+    private void SelectAddedPncpPrice(string id)
+    {
+        if (QuotationReferenceScope is ReferenceViewScope.EligibleOutsideBasket or ReferenceViewScope.RejectedOrDuplicate)
+            QuotationReferenceScope = ReferenceViewScope.InBasket;
+        SelectedVisibleQuotationReference = VisibleQuotationReferences.FirstOrDefault(price => price.Id == id);
     }
 
     private void RebuildVisibleQuotationReferences()
@@ -2652,9 +2802,9 @@ public sealed partial class MainViewModel
         NotifyCommands();
     }
 
-    private void BindQuotationBasketPage()
+    private void BindQuotationBasketPage(string? chosenKey = null)
     {
-        var previouslySelectedKey = SelectedQuotationBasket?.Key;
+        var previouslySelectedKey = chosenKey ?? SelectedQuotationBasket?.Key;
         QuotationBaskets.ReplaceAll(
             SelectedQuotationLine?.Analysis.Baskets
                 .Skip((QuotationBasketPage - 1) * QuotationBasketPageSize)

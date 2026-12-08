@@ -96,7 +96,7 @@
                         <WrapPanel>
                             <Button Content="Usar média" Click="UseMean_Click" />
                             <Button Content="Usar mediana" Click="UseMedian_Click" />
-                            <Button Content="Confirmar cesta" Click="ConfirmBasket_Click" />
+                            <Button Content="Confirmar cesta" Click="ConfirmBasket_Click" IsEnabled="{Binding CanConfirmBasket}" />
                             <Button Content="Transferir preços…" Click="TransferPrices_Click"
                                     IsEnabled="{Binding CanEditRequestedDetails}"
                                     ToolTip="Selecione um ou mais preços da cesta e transfira para outra cesta deste item." />

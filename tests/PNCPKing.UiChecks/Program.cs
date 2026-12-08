@@ -123,6 +123,7 @@ internal static partial class Program
                     Console.WriteLine("Quotation price transfer dialog: passed");
                     await CheckManualBasketLoadingAsync();
                     await CheckSavedManualBasketRefreshAsync();
+                    await CheckQuotationNavigationScopeAsync();
                     CheckQuotationOrganization();
                     await CheckManualItemOrderAsync();
                     Console.WriteLine("Quotation organization options: passed");

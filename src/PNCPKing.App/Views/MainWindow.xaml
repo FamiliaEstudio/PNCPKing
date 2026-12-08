@@ -925,6 +925,8 @@
                                                 <Button Content="Usar média" Click="MainUseMean_Click" />
                                                 <Button Content="Usar mediana" Click="MainUseMedian_Click" />
                                                 <Button Content="Confirmar cesta escolhida" Command="{Binding ConfirmQuotationBasketCommand}" />
+                                                <Button Content="Confirmar últimas cestas manuais" Command="{Binding ConfirmLatestManualBasketsCommand}"
+                                                        ToolTip="Confirma a cesta manual criada mais recentemente em cada item desta cotação." />
                                             </WrapPanel>
                                         </ScrollViewer>
                                     </StackPanel>

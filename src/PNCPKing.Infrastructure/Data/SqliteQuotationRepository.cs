@@ -796,21 +796,27 @@ public sealed partial class SqliteQuotationRepository : IQuotationRepository, IQ
     }
 
     public async Task<IReadOnlyList<QuotationManualBasket>> GetManualBasketsAsync(
-        Guid lineId,
-        CancellationToken cancellationToken = default)
+        Guid lineId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadManualBasketsAsync(connection, lineId, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<QuotationManualBasket>> ReadManualBasketsAsync(
+        SqliteConnection connection, Guid lineId, Guid? basketId, CancellationToken cancellationToken)
+    {
         var baskets = new List<(Guid Id, string Name, int DisplayOrder, DateTimeOffset CreatedAt,
             DateTimeOffset UpdatedAt, QuotationAggregationMethod AggregationMethod)>();
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = """
+            command.CommandText = $"""
                 SELECT id, name, display_order, created_at, updated_at, calculation_method
                   FROM quotation_manual_baskets
-                 WHERE line_id = $lineId
+                 WHERE line_id = $lineId {(basketId is null ? "" : "AND id = $basket")}
                  ORDER BY display_order, name, id;
                 """;
             command.Parameters.AddWithValue("$lineId", lineId.ToString("N"));
+            if (basketId is { } id) command.Parameters.AddWithValue("$basket", id.ToString("N"));
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -1022,14 +1028,111 @@ public sealed partial class SqliteQuotationRepository : IQuotationRepository, IQ
         command.CommandText = """
             UPDATE quotation_lines
                SET selected_basket_key = $basketKey, selection_confirmed = 1
-             WHERE id = $lineId;
+             WHERE id = $lineId AND (selection_confirmed = 0 OR selected_basket_key IS NOT $basketKey);
             """;
         command.Parameters.AddWithValue("$basketKey", basketKey);
         command.Parameters.AddWithValue("$lineId", lineId.ToString("N"));
         if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
         {
-            throw new InvalidOperationException("O item da cotação não existe mais.");
+            command.CommandText = "SELECT 1 FROM quotation_lines WHERE id = $lineId;";
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
+                throw new InvalidOperationException("O item da cotação não existe mais.");
         }
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>> ConfirmLatestManualBasketsAsync(
+        QuotationProjectReport report, bool includeWarnings, CancellationToken cancellationToken = default)
+    {
+        var lines = report.Lines.ToDictionary(item => item.Line.Id);
+        var changes = new Dictionary<Guid, string>();
+        await using var writer = await _connections.WorkCoordinator
+            .EnterWriterAsync(SqliteWorkPriority.Visible, cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$project", report.Project.Id.ToString("N"));
+        // Manual edits touch the project timestamp. Individual confirmations only change the line.
+        // Check both in the same transaction so a warning accepted for an old basket cannot be reused.
+        command.CommandText = """
+            SELECT p.updated_at, l.id, l.selected_basket_key, l.selection_confirmed
+              FROM quotation_projects p LEFT JOIN quotation_lines l ON l.project_id = p.id
+             WHERE p.id = $project;
+            """;
+        using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var count = 0;
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ||
+                ParseDateTime(reader.GetString(0)) != report.Project.UpdatedAt)
+                throw new System.Data.DBConcurrencyException("A cotação mudou desde o carregamento.");
+            do
+            {
+                if (reader.IsDBNull(1)) break;
+                var id = Guid.ParseExact(reader.GetString(1), "N");
+                if (!lines.TryGetValue(id, out var item) || item.Line.ProjectId != report.Project.Id ||
+                    item.Line.SelectedBasketKey != (reader.IsDBNull(2) ? null : reader.GetString(2)) ||
+                    item.Line.SelectionConfirmed != reader.GetBoolean(3))
+                    throw new System.Data.DBConcurrencyException("A seleção de cestas mudou desde o carregamento.");
+                count++;
+                if (item.NeedsLatestManualConfirmation && item.LatestManualBasket is { } basket && (basket.IsValid || includeWarnings))
+                    changes.Add(id, basket.Key);
+            } while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
+            if (count != lines.Count)
+                throw new System.Data.DBConcurrencyException("Os itens da cotação mudaram desde o carregamento.");
+        }
+
+        command.CommandText = """
+            UPDATE quotation_lines SET selected_basket_key = $key, selection_confirmed = 1
+             WHERE project_id = $project AND id = $line;
+            """;
+        var line = command.Parameters.Add("$line", SqliteType.Text);
+        var key = command.Parameters.Add("$key", SqliteType.Text);
+        foreach (var change in changes)
+        {
+            line.Value = change.Key.ToString("N");
+            key.Value = change.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        transaction.Commit();
+        return changes;
+    }
+
+    public async Task<QuotationManualBasket> AddManualBasketReferenceAsync(
+        Guid lineId, Guid basketId, string referenceId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(referenceId);
+        await using var writer = await _connections.WorkCoordinator
+            .EnterWriterAsync(SqliteWorkPriority.Visible, cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$line", lineId.ToString("N"));
+        command.Parameters.AddWithValue("$basket", basketId.ToString("N"));
+        command.Parameters.AddWithValue("$reference", referenceId);
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM quotation_manual_baskets WHERE id = $basket AND line_id = $line)
+               AND EXISTS(SELECT 1 FROM quotation_references WHERE line_id = $line AND id = $reference);
+            """;
+        if ((long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))! != 1)
+            throw new InvalidOperationException("A cesta ou o preço não pertence ao item da cotação.");
+        command.CommandText = """
+            INSERT INTO quotation_manual_basket_references
+                (basket_id, line_id, reference_id, display_order, conversion_factor_millionths)
+            VALUES ($basket, $line, $reference,
+                (SELECT COALESCE(MAX(display_order) + 1, 0) FROM quotation_manual_basket_references WHERE basket_id = $basket), 1000000)
+            ON CONFLICT(basket_id, reference_id) DO NOTHING;
+            """;
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1)
+        {
+            command.CommandText = "UPDATE quotation_manual_baskets SET updated_at = $now WHERE id = $basket;";
+            command.Parameters.AddWithValue("$now", FormatDateTime(DateTimeOffset.UtcNow));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await TouchLineAndProjectAsync(connection, transaction, lineId, clearSelection: true, cancellationToken).ConfigureAwait(false);
+        }
+        transaction.Commit();
+        return (await ReadManualBasketsAsync(connection, lineId, basketId, cancellationToken).ConfigureAwait(false)).Single();
     }
 
     public async Task<QuotationManualBasket> SaveManualBasketAsync(
