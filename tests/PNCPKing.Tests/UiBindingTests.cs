@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
 using PNCPKing.App.Services;
+using PNCPKing.App.ViewModels;
 
 namespace PNCPKing.Tests;
 
@@ -34,6 +35,29 @@ public sealed class UiBindingTests
         Assert.Contains(columns, column =>
             column.Attribute("Header")?.Value == "Publicação/captura" &&
             column.Attribute("Binding")?.Value == "{Binding PublicationDate, StringFormat=dd/MM/yyyy}");
+    }
+
+    [Theory]
+    [InlineData("MainWindow.xaml", "SelectedBasketReferencesGrid")]
+    [InlineData("QuotationItemWindow.xaml", "PriceGrid")]
+    public void QuotationPriceGrids_ShowConversionAndOfferBothOperations(string viewName, string gridName)
+    {
+        XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XNamespace services = "clr-namespace:PNCPKing.App.Services";
+        var grid = Assert.Single(LoadView(viewName).Descendants(presentation + "DataGrid"),
+            element => (string?)element.Attribute(xaml + "Name") == gridName);
+        var column = Assert.Single(grid.Descendants(presentation + "DataGridTextColumn"),
+            element => (string?)element.Attribute("Header") == "Conversão");
+        Assert.Equal($"{{Binding {nameof(QuotationPriceDisplayRow.PriceConversionText)}}}", (string?)column.Attribute("Binding"));
+        Assert.Equal("PriceDivisorText", (string?)column.Attribute(services + "DataGridColumnLayoutService.Key"));
+
+        var menu = Assert.Single(grid.Descendants(presentation + "ContextMenu"));
+        foreach (var action in new[] { "Dividir preço por", "Multiplicar preço por", "Restaurar preço original" })
+        {
+            var entry = Assert.Single(menu.Elements(presentation + "MenuItem"), element => (string?)element.Attribute("Header") == action);
+            Assert.False(string.IsNullOrWhiteSpace((string?)entry.Attribute("Click")));
+        }
     }
 
     [Fact]

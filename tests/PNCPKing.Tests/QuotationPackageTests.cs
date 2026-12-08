@@ -240,14 +240,15 @@ public sealed class QuotationPackageTests
         await sourceRepository.UpdateLineRequestedDetailsAsync(lineId, 0m, "");
         await sourceRepository.ConfirmBasketAsync(lineId, completed.Basket.Key);
 
+        var searchEnd = DateOnly.FromDateTime(now.LocalDateTime);
         var workspace = new QuotationItemSearchWorkspace
         {
             LineId = lineId,
             Slot = ItemSearchPromptSlot.Intermediate,
             SearchText = "café pacote",
             GeoFilter = SearchGeoFilter.State("SP"),
-            StartDate = new DateOnly(2026, 1, 1),
-            EndDate = new DateOnly(2026, 7, 27),
+            StartDate = searchEnd.AddMonths(-6),
+            EndDate = searchEnd,
             Sort = SearchSort.Nearest,
             BatchCount = 4,
             Checkpoint = new QuotationItemSearchCheckpoint

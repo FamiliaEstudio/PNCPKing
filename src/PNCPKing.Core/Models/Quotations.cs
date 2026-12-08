@@ -443,6 +443,15 @@ public sealed record QuotationLineAnalysis(
     int BasketPoolCount)
 {
     public int PriceDecimalPlaces { get; init; } = 2;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public QuotationBasket? LatestManualBasket { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsLatestManualConfirmation => LatestManualBasket is { } basket &&
+        (!Line.SelectionConfirmed || Line.SelectedBasketKey != basket.Key);
+
+    public QuotationLineAnalysis WithConfirmedBasket(string key) =>
+        Line.SelectionConfirmed && Line.SelectedBasketKey == key ? this :
+        this with { Line = Line with { SelectionConfirmed = true, SelectedBasketKey = key } };
 
     public QuotationBasket? SelectedBasket => Line.SelectedBasketKey is null
         ? null

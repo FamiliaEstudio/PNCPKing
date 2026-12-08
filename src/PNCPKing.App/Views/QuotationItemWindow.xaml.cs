@@ -356,20 +356,27 @@ public partial class QuotationItemWindow : Window
         await RunAsync(() => ViewModel.SetAggregationMethodAsync(
             QuotationAggregationMethod.Median)).ConfigureAwait(true);
 
-    private async void PriceFactor_Click(object sender, RoutedEventArgs e)
+    private async void PriceFactor_Click(object sender, RoutedEventArgs e) =>
+        await EditPriceConversionAsync(multiply: false).ConfigureAwait(true);
+
+    private async void PriceMultiply_Click(object sender, RoutedEventArgs e) =>
+        await EditPriceConversionAsync(multiply: true).ConfigureAwait(true);
+
+    private async Task EditPriceConversionAsync(bool multiply)
     {
+        var title = multiply ? "Multiplicar preço por" : "Dividir preço por";
         var row = ViewModel.SelectedPrice;
         if (row is null || !row.IsInSelectedBasket)
         {
-            MessageBox.Show(this, "Selecione um preço da cesta atual.", "Dividir preço por",
+            MessageBox.Show(this, "Selecione um preço da cesta atual.", title,
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         var prompt = new TextPromptWindow(
-            "Dividir preço por",
-            row.PriceDivisorPrompt,
-            row.PriceDivisorInput)
+            title,
+            multiply ? "Multiplicar o preço original por (positivo, até seis casas decimais):" : row.PriceDivisorPrompt,
+            multiply ? row.PriceMultiplierInput : row.PriceDivisorInput)
         {
             Owner = this
         };
@@ -378,14 +385,16 @@ public partial class QuotationItemWindow : Window
             return;
         }
 
-        if (!decimal.TryParse(prompt.Value, NumberStyles.Number, CultureInfo.CurrentCulture, out var divisor))
+        if (!decimal.TryParse(prompt.Value, NumberStyles.Number, CultureInfo.CurrentCulture, out var factor))
         {
-            MessageBox.Show(this, "O divisor não é válido.", "Dividir preço por",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            var message = multiply ? "O multiplicador não é válido." : "O divisor não é válido.";
+            MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        await RunAsync(() => ViewModel.SetPriceDivisorAsync(row, divisor)).ConfigureAwait(true);
+        await RunAsync(() => multiply
+            ? ViewModel.SetConversionFactorAsync(row, factor)
+            : ViewModel.SetPriceDivisorAsync(row, factor)).ConfigureAwait(true);
     }
 
     private async void PriceResetFactor_Click(object sender, RoutedEventArgs e)

@@ -482,20 +482,27 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void MainReferenceFactor_Click(object sender, RoutedEventArgs e)
+    private async void MainReferenceFactor_Click(object sender, RoutedEventArgs e) =>
+        await EditMainPriceConversionAsync(multiply: false).ConfigureAwait(true);
+
+    private async void MainReferenceMultiply_Click(object sender, RoutedEventArgs e) =>
+        await EditMainPriceConversionAsync(multiply: true).ConfigureAwait(true);
+
+    private async Task EditMainPriceConversionAsync(bool multiply)
     {
+        var title = multiply ? "Multiplicar preço por" : "Dividir preço por";
         var row = _viewModel.SelectedVisibleQuotationReference;
         if (row is null || !row.IsInSelectedBasket)
         {
-            MessageBox.Show(this, "Selecione um preço da cesta atual.", "Dividir preço por",
+            MessageBox.Show(this, "Selecione um preço da cesta atual.", title,
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         var prompt = new TextPromptWindow(
-            "Dividir preço por",
-            row.PriceDivisorPrompt,
-            row.PriceDivisorInput)
+            title,
+            multiply ? "Multiplicar o preço original por (positivo, até seis casas decimais):" : row.PriceDivisorPrompt,
+            multiply ? row.PriceMultiplierInput : row.PriceDivisorInput)
         {
             Owner = this
         };
@@ -504,28 +511,32 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!decimal.TryParse(prompt.Value, NumberStyles.Number, CultureInfo.CurrentCulture, out var divisor))
+        if (!decimal.TryParse(prompt.Value, NumberStyles.Number, CultureInfo.CurrentCulture, out var factor))
         {
-            MessageBox.Show(this, "O divisor não é válido.", "Dividir preço por",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            var message = multiply ? "O multiplicador não é válido." : "O divisor não é válido.";
+            MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        await SetMainPriceDivisorAsync(divisor).ConfigureAwait(true);
+        await SetMainPriceConversionAsync(factor, multiply).ConfigureAwait(true);
     }
 
     private async void MainReferenceResetFactor_Click(object sender, RoutedEventArgs e) =>
-        await SetMainPriceDivisorAsync(1m).ConfigureAwait(true);
+        await SetMainPriceConversionAsync(1m, multiply: false).ConfigureAwait(true);
 
-    private async Task SetMainPriceDivisorAsync(decimal divisor)
+    private async Task SetMainPriceConversionAsync(decimal factor, bool multiply)
     {
         try
         {
-            await _viewModel.SetSelectedReferencePriceDivisorAsync(divisor).ConfigureAwait(true);
+            if (multiply)
+                await _viewModel.SetSelectedReferenceConversionFactorAsync(factor).ConfigureAwait(true);
+            else
+                await _viewModel.SetSelectedReferencePriceDivisorAsync(factor).ConfigureAwait(true);
         }
         catch (Exception exception)
         {
-            await DiagnosticEmailDialog.ShowErrorAsync(exception, exception.Message, "Dividir preço por", this);
+            var title = multiply ? "Multiplicar preço por" : "Dividir preço por";
+            await DiagnosticEmailDialog.ShowErrorAsync(exception, exception.Message, title, this);
         }
     }
 

@@ -23,7 +23,7 @@ public sealed record ManualBasketLineChoice(QuotationLine? Line, bool HasBasket 
     }
 }
 
-public sealed class QuotationLineDisplay(QuotationLineAnalysis analysis, QuotationOrganizationSnapshot? organization = null)
+public sealed class QuotationLineDisplay(QuotationLineAnalysis analysis, QuotationOrganizationSnapshot? organization = null) : ObservableObject
 {
     internal static (QuotationProjectReport Report, int ResolvedDelta) ReplaceCleanedItems(QuotationProjectReport report,
         IList<QuotationLineDisplay> displayed, IReadOnlyDictionary<Guid, QuotationLineAnalysis> changes)
@@ -45,7 +45,17 @@ public sealed class QuotationLineDisplay(QuotationLineAnalysis analysis, Quotati
 
     public string ItemNumbers => organization?.ItemNumbers(Line.Id) ?? string.Empty;
     public string GroupNumbers => organization?.GroupNumbers(Line.Id) ?? string.Empty;
-    public QuotationLineAnalysis Analysis { get; } = analysis;
+    public QuotationLineAnalysis Analysis { get; private set; } = analysis;
+    internal void UpdateConfirmation(QuotationLineAnalysis updated)
+    {
+        if (ReferenceEquals(Analysis, updated)) return;
+        Analysis = updated;
+        OnPropertyChanged(nameof(Analysis));
+        OnPropertyChanged(nameof(Line));
+        OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(SelectedAveragePrice));
+        OnPropertyChanged(nameof(SelectedAveragePriceText));
+    }
     public QuotationLine Line => Analysis.Line;
     public string Description => Line.EffectiveDisplayName;
     public string TechnicalDescription => Line.Description;
@@ -124,10 +134,18 @@ public sealed class QuotationLineDisplay(QuotationLineAnalysis analysis, Quotati
     public string AutomationMessage => Line.AutomationMessage;
 }
 
-public sealed class QuotationBasketDisplay(QuotationBasket source, bool wasPreviouslySelected = false, int priceDecimalPlaces = 2)
+public sealed class QuotationBasketDisplay(QuotationBasket source, bool wasPreviouslySelected = false, int priceDecimalPlaces = 2) : ObservableObject
 {
     public QuotationBasket Source { get; } = source;
-    public bool WasPreviouslySelected { get; } = wasPreviouslySelected;
+    private bool _wasPreviouslySelected = wasPreviouslySelected;
+    public bool WasPreviouslySelected
+    {
+        get => _wasPreviouslySelected;
+        internal set
+        {
+            if (SetProperty(ref _wasPreviouslySelected, value)) OnPropertyChanged(nameof(Tags));
+        }
+    }
     public string Key => Source.Key;
     public decimal AveragePrice => Source.AveragePrice;
     public decimal AdoptedPrice => Source.AdoptedPrice;
@@ -269,7 +287,13 @@ public sealed class QuotationPriceDisplayRow(
             return inverse.ToString("0.######");
         }
     }
-    public string PriceDivisorText => PriceDivisorInput.Length > 0 ? PriceDivisorInput : $"Legado × {ConversionFactor:0.######}";
+    public string PriceMultiplierInput => PriceDivisor is null or 1m ? ConversionFactor.ToString("0.######") : string.Empty;
+    public string PriceConversionText => PriceDivisor switch
+    {
+        null when ConversionFactor != 1m => $"× {ConversionFactor:0.######}",
+        { } divisor when divisor != 1m => $"÷ {divisor:0.######}",
+        _ => "1"
+    };
     public string PriceDivisorPrompt => PriceDivisorInput.Length > 0
         ? "Dividir o preço original por (positivo, até seis casas decimais):"
         : $"Conversão existente: multiplicar por {ConversionFactor:0.######}. " +

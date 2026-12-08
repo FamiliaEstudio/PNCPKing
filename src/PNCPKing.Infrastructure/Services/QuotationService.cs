@@ -415,6 +415,10 @@ public sealed class QuotationService(
         await repository.ConfirmBasketAsync(analysis.Line.Id, basketKey, cancellationToken).ConfigureAwait(false);
     }
 
+    public Task<IReadOnlyDictionary<Guid, string>> ConfirmLatestManualBasketsAsync(
+        QuotationProjectReport report, CancellationToken cancellationToken = default) =>
+        repository.ConfirmLatestManualBasketsAsync(report, cancellationToken);
+
     public Task UpdateWeightsAsync(
         Guid lineId,
         AdequacyWeights weights,
@@ -610,36 +614,12 @@ public sealed class QuotationService(
         CancellationToken cancellationToken = default) =>
         repository.SetManualBasketPriceDivisorAsync(basketId, referenceId, priceDivisor, cancellationToken);
 
-    public async Task<QuotationManualBasket> AddManualBasketReferenceAsync(
+    public Task<QuotationManualBasket> AddManualBasketReferenceAsync(
         Guid lineId,
         Guid basketId,
         string referenceId,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(referenceId);
-        var references = await repository.GetReferencesAsync(lineId, cancellationToken)
-            .ConfigureAwait(false);
-        if (references.All(reference =>
-                !string.Equals(reference.Id, referenceId, StringComparison.Ordinal)))
-        {
-            throw new InvalidOperationException("A referência não pertence ao item da cotação.");
-        }
-
-        var basket = (await repository.GetManualBasketsAsync(lineId, cancellationToken)
-                .ConfigureAwait(false))
-            .SingleOrDefault(value => value.Id == basketId)
-            ?? throw new InvalidOperationException("A cesta manual não pertence ao item.");
-        return await repository.SaveManualBasketAsync(
-                lineId,
-                basket.Id,
-                basket.Name,
-                basket.ReferenceIds
-                    .Append(referenceId)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToArray(),
-                cancellationToken)
-            .ConfigureAwait(false);
-    }
+        CancellationToken cancellationToken = default) =>
+        repository.AddManualBasketReferenceAsync(lineId, basketId, referenceId, cancellationToken);
 
     public async Task<QuotationManualBasket> CreateManualBasketAsync(
         Guid lineId,

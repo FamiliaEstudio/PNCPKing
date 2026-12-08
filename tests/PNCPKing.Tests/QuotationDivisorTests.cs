@@ -40,6 +40,7 @@ public sealed class QuotationDivisorTests
         var displayed = new QuotationPriceDisplayRow(reference, true, priceDecimalPlaces: places, priceDivisor: divisor);
         Assert.Equal(expected, displayed.EffectiveUnitPrice);
         Assert.Equal(divisor.ToString("0.######"), displayed.PriceDivisorInput);
+        Assert.Equal(divisor == 1m ? "1" : $"÷ {divisor:0.######}", displayed.PriceConversionText);
     }
 
     [Theory]
@@ -51,6 +52,16 @@ public sealed class QuotationDivisorTests
     [InlineData("79228162514264337593543950335")]
     public void InvalidDivisorsAreRejected(string value) =>
         Assert.ThrowsAny<ArgumentException>(() => QuotationMoney.ValidatePriceDivisor(decimal.Parse(value, CultureInfo.InvariantCulture)));
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("0.0000001")]
+    [InlineData("9223372036854.775808")]
+    [InlineData("79228162514264337593543950335")]
+    public void InvalidMultipliersAreRejectedBeforeCalculation(string value) =>
+        Assert.ThrowsAny<ArgumentException>(() => QuotationMoney.EffectivePrice(
+            30m, decimal.Parse(value, CultureInfo.InvariantCulture), null, 2));
 
     [Theory]
     [InlineData("1", "1")]
@@ -105,8 +116,17 @@ public sealed class QuotationDivisorTests
         Assert.Equal(10m, source.AdoptedPrice);
         var copy = await service.CreateManualCopyAsync(analysis, source, "Cópia", "c");
         Assert.Equal(3m, copy.PriceDivisors["a"]);
-        await repo.SetManualBasketConversionFactorAsync(basket.Id, "a", 0.5m);
-        Assert.Empty((await repo.GetManualBasketsAsync(lineId)).Single(value => value.Id == basket.Id).PriceDivisors);
+        await repo.SetManualBasketConversionFactorAsync(basket.Id, "a", 2.5m);
+        var multipliedBasket = (await service.GetAnalysisAsync(project.Id, lineId))!.Baskets.Single(value => value.Key == basket.Key);
+        var multiplied = multipliedBasket.PriceEntries.Single(value => value.Reference.Id == "a");
+        Assert.Null(multiplied.PriceDivisor);
+        Assert.Equal(2.5m, multiplied.ConversionFactor);
+        Assert.Equal(30m, multiplied.Reference.UnitPrice);
+        Assert.Equal(75m, multiplied.EffectiveUnitPrice);
+        Assert.Equal(10m, multipliedBasket.PriceEntries.Single(value => value.Reference.Id == "b").EffectiveUnitPrice);
+        var displayed = new QuotationPriceDisplayRow(multiplied.Reference, true, multiplied.ConversionFactor);
+        Assert.Equal($"{2.5m:0.######}", displayed.PriceMultiplierInput);
+        Assert.Equal($"× {2.5m:0.######}", displayed.PriceConversionText);
         await repo.SetManualBasketPriceDivisorAsync(basket.Id, "a", 1);
         Assert.Equal(30m, (await service.GetAnalysisAsync(project.Id, lineId))!.Baskets.Single(value => value.Key == basket.Key)
             .PriceEntries.Single(value => value.Reference.Id == "a").EffectiveUnitPrice);

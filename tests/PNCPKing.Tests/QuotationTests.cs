@@ -2266,6 +2266,30 @@ public sealed class QuotationTests
         }
     };
 
+    [Fact]
+    public async Task AddingPncpPricesKeepsExistingMembersAndTheirConversionsOnConcurrentOrRepeatedClicks()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        var repo = new SqliteQuotationRepository(db.Repository.DatabasePath);
+        var service = new QuotationService(repo, new QuotationAnalyzer());
+        var project = await repo.CreateProjectAsync("Inclusão manual");
+        var id = Guid.NewGuid();
+        var prices = new[] { "a", "b", "c" }.Select(key =>
+            Reference(key, $"compra-{key}", "11222333000181", 10m) with { LineId = id }).ToArray();
+        await repo.SaveSampleAsync(project.Id, id, new("Café torrado pacote", 10, "pacote", null, null), prices);
+        var basket = await repo.SaveManualBasketAsync(id, null, "Manual", ["a"]);
+        await repo.SetManualBasketPriceDivisorAsync(basket.Id, "a", 2m);
+        await Task.WhenAll(Task.Run(() => service.AddManualBasketReferenceAsync(id, basket.Id, "b")),
+            Task.Run(() => service.AddManualBasketReferenceAsync(id, basket.Id, "c")));
+        await repo.ConfirmBasketAsync(id, basket.Key);
+        var repeated = await service.AddManualBasketReferenceAsync(id, basket.Id, "b");
+        Assert.Equal(["a", "b", "c"], repeated.ReferenceIds.Order().ToArray());
+        Assert.Equal(2m, repeated.PriceDivisors["a"]);
+        Assert.True((await repo.GetLineAsync(project.Id, id))!.SelectionConfirmed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AddManualBasketReferenceAsync(id, basket.Id, "ausente"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AddManualBasketReferenceAsync(Guid.NewGuid(), basket.Id, "a"));
+    }
+
     private static QuotationReference Reference(
         string id,
         string contractId,

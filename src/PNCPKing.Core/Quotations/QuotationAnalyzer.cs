@@ -68,7 +68,7 @@ public sealed partial class QuotationAnalyzer
             eligible.Where(reference =>
                 reference.Source == QuotationReferenceSource.PncpIncisoII).ToArray());
         var automaticBaskets = BuildAutomaticBaskets(pool, line.RequestedBasketSize, priceDecimalPlaces);
-        var persistedManualBaskets = BuildManualBaskets(scored, manualBaskets ?? [], priceDecimalPlaces);
+        var persistedManualBaskets = BuildManualBaskets(scored, manualBaskets ?? [], priceDecimalPlaces, out var latestManual);
         var baskets = persistedManualBaskets.Concat(automaticBaskets).ToArray();
 
         return new QuotationLineAnalysis(
@@ -81,7 +81,8 @@ public sealed partial class QuotationAnalyzer
             scored.Count(reference => reference.State == QuotationReferenceState.Rejected),
             pool.Count)
         {
-            PriceDecimalPlaces = priceDecimalPlaces
+            PriceDecimalPlaces = priceDecimalPlaces,
+            LatestManualBasket = latestManual
         };
     }
 
@@ -496,8 +497,10 @@ public sealed partial class QuotationAnalyzer
     private static IReadOnlyList<QuotationBasket> BuildManualBaskets(
         IReadOnlyList<QuotationReference> scoredReferences,
         IReadOnlyList<QuotationManualBasket> manualBaskets,
-        int priceDecimalPlaces)
+        int priceDecimalPlaces, out QuotationBasket? latest)
     {
+        latest = null;
+        (DateTimeOffset, int, Guid) latestOrder = default;
         var referencesById = scoredReferences.ToDictionary(reference => reference.Id, StringComparer.Ordinal);
         var result = new List<QuotationBasket>();
         foreach (var manual in manualBaskets.OrderBy(basket => basket.DisplayOrder).ThenBy(basket => basket.Name))
@@ -512,7 +515,14 @@ public sealed partial class QuotationAnalyzer
                 continue;
             }
 
-            result.Add(CalculateManualBasket(manual, references, priceDecimalPlaces));
+            var basket = CalculateManualBasket(manual, references, priceDecimalPlaces);
+            result.Add(basket);
+            var order = (manual.CreatedAt, manual.DisplayOrder, manual.Id);
+            if (latest is null || order.CompareTo(latestOrder) > 0)
+            {
+                latest = basket;
+                latestOrder = order;
+            }
         }
 
         return result;

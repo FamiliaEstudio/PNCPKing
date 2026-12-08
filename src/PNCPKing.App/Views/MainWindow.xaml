@@ -925,6 +925,8 @@
                                                 <Button Content="Usar média" Click="MainUseMean_Click" />
                                                 <Button Content="Usar mediana" Click="MainUseMedian_Click" />
                                                 <Button Content="Confirmar cesta escolhida" Command="{Binding ConfirmQuotationBasketCommand}" />
+                                                <Button Content="Confirmar últimas cestas manuais" Command="{Binding ConfirmLatestManualBasketsCommand}"
+                                                        ToolTip="Confirma a cesta manual criada mais recentemente em cada item desta cotação." />
                                             </WrapPanel>
                                         </ScrollViewer>
                                     </StackPanel>
@@ -959,6 +961,7 @@
                                                     <Separator />
                                                     <MenuItem Header="Adicionar/retirar da cesta" Click="MainReferenceToggle_Click" />
                                                     <MenuItem Header="Dividir preço por" Click="MainReferenceFactor_Click" />
+                                                    <MenuItem Header="Multiplicar preço por" Click="MainReferenceMultiply_Click" />
                                                     <MenuItem Header="Restaurar preço original" Click="MainReferenceResetFactor_Click" />
                                                     <MenuItem Header="Abrir item detalhado" Click="MainReferenceOpenItem_Click" />
                                                 </ContextMenu>
@@ -987,7 +990,8 @@
                                                 <DataGridTextColumn Header="CNPJ/NI" Binding="{Binding SupplierTaxId}" Width="135" />
                                                 <DataGridTextColumn Header="Empresa" Binding="{Binding SupplierName}" Width="180" />
                                                 <DataGridTextColumn Header="Preço PNCP" Binding="{Binding UnitPrice, StringFormat=C4}" Width="105" />
-                                                <DataGridTextColumn Header="Divisor" Binding="{Binding PriceDivisorText}" Width="82" />
+                                                <DataGridTextColumn Header="Conversão" Binding="{Binding PriceConversionText}" Width="82"
+                                                                    services:DataGridColumnLayoutService.Key="PriceDivisorText" />
                                                 <DataGridTextColumn Header="Preço efetivo" Binding="{Binding EffectiveUnitPriceText}" SortMemberPath="EffectiveUnitPrice" Width="125" />
                                                 <DataGridTextColumn Header="Situação" Binding="{Binding State}" Width="90" />
                                                 <DataGridTemplateColumn Header="Ações" Width="82"

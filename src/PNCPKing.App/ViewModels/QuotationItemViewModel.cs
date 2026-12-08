@@ -201,8 +201,11 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         Line is not null && !_disposed && !IsBusy && !IsSearchBusy &&
         !_main.IsPriceBusy && !_main.IsQuotationAutomationRunning;
 
+    public bool CanConfirmBasket => SelectedBasket is not null && !IsBusy && !IsInteracting && !_main.IsFileBusy;
+
     private void OnMainPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
+        if (args.PropertyName == nameof(MainViewModel.IsFileBusy)) OnPropertyChanged(nameof(CanConfirmBasket));
         if (args.PropertyName is nameof(MainViewModel.IsQuotationAutomationRunning) or nameof(MainViewModel.IsPriceBusy))
             OnPropertyChanged(nameof(CanEditRequestedDetails));
     }
@@ -300,6 +303,7 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
                 SelectedPrice = null;
                 RebuildVisibleReferences();
                 OnPropertyChanged(nameof(BasketCalculation));
+                OnPropertyChanged(nameof(CanConfirmBasket));
             }
         }
     }
@@ -508,7 +512,11 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         get => _isBusy;
         private set
         {
-            if (SetProperty(ref _isBusy, value)) OnPropertyChanged(nameof(CanEditRequestedDetails));
+            if (SetProperty(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(CanEditRequestedDetails));
+                OnPropertyChanged(nameof(CanConfirmBasket));
+            }
         }
     }
 
@@ -516,7 +524,10 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
     public bool IsInteracting
     {
         get => _isInteracting;
-        internal set => SetProperty(ref _isInteracting, value);
+        internal set
+        {
+            if (SetProperty(ref _isInteracting, value)) OnPropertyChanged(nameof(CanConfirmBasket));
+        }
     }
 
     internal void InvalidateWordReport() => _main.InvalidateQuotationWordReport();
@@ -614,9 +625,24 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    internal void ShowCleanedBasket(QuotationLineAnalysis analysis)
+    internal void ShowBasketSelection(QuotationLineAnalysis analysis, string? preferredKey)
     {
-        var key = analysis.Line.SelectionConfirmed ? analysis.Line.SelectedBasketKey : SelectedBasket?.Key;
+        if (_disposed || Line is null || (ReferenceEquals(Line.Analysis, analysis) && SelectedBasket?.Key == preferredKey)) return;
+        if (!ReferenceEquals(Line.Analysis.Baskets, analysis.Baskets))
+        {
+            ShowCleanedBasket(analysis, preferredKey);
+            return;
+        }
+        Line.UpdateConfirmation(analysis);
+        OnPropertyChanged(nameof(ItemSummary));
+        foreach (var basket in Baskets) basket.WasPreviouslySelected = basket.Key == analysis.Line.SelectedBasketKey;
+        if (preferredKey is not null && SelectedBasket?.Key != preferredKey)
+            SelectedBasket = Baskets.FirstOrDefault(basket => basket.Key == preferredKey) ?? SelectedBasket;
+    }
+
+    internal void ShowCleanedBasket(QuotationLineAnalysis analysis, string? preferredKey = null)
+    {
+        var key = preferredKey ?? (analysis.Line.SelectionConfirmed ? analysis.Line.SelectedBasketKey : SelectedBasket?.Key);
         Line = new QuotationLineDisplay(analysis);
         Baskets.Clear();
         foreach (var basket in analysis.Baskets)
@@ -1056,6 +1082,21 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         await LoadAsync(basketKey, analysis).ConfigureAwait(true);
     }
 
+    private async Task ShowAddedPncpPriceAsync(string basketKey, string priceId, QuotationLineAnalysis? savedAnalysis = null)
+    {
+        var analysis = await _main.ConfirmManualBasketAfterSaveAsync(_projectId, _lineId, basketKey, savedAnalysis);
+        if (analysis is null) return;
+        ShowBasketSelection(analysis, basketKey);
+        _main.ShowSavedQuotationItem(analysis, basketKey, priceId);
+        if (ReferenceScope is ReferenceViewScope.EligibleOutsideBasket or ReferenceViewScope.RejectedOrDuplicate)
+            ReferenceScope = ReferenceViewScope.InBasket;
+        SelectedPrice = VisibleReferences.FirstOrDefault(row => row.Id == priceId);
+        var message = "Preço do PNCP incluído.";
+        if (analysis.Line.SelectionConfirmed && SelectedBasket?.Key == basketKey)
+            message += SelectedBasket.Source.IsValid ? " Cesta confirmada." : " Cesta confirmada com ressalva.";
+        ProgressText = message;
+    }
+
     public async Task AddSearchRowsAsync(IReadOnlyList<ItemSearchDisplayRow> rows)
     {
         if (Line is null || rows.Count == 0)
@@ -1092,7 +1133,9 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
             basket?.Id,
             basket?.Name ?? NextManualName(),
             valid).ConfigureAwait(true);
-        await ReloadSavedManualBasketAsync(saved.Basket.Key, saved.Analysis).ConfigureAwait(true);
+        var first = valid[0];
+        await ShowAddedPncpPriceAsync(saved.Basket.Key,
+            $"{first.Contract.PncpId}|{first.Item.ItemNumber}|{first.Result!.ResultSequence}", saved.Analysis);
     }
 
     public async Task SetReferenceMembershipAsync(
@@ -1141,7 +1184,10 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
                 .ConfigureAwait(true);
         }
 
-        await ReloadSavedManualBasketAsync(basket.Key).ConfigureAwait(true);
+        if (row.Source.Source == QuotationReferenceSource.PncpIncisoII)
+            await ShowAddedPncpPriceAsync(basket.Key, row.Id).ConfigureAwait(true);
+        else
+            await ReloadSavedManualBasketAsync(basket.Key).ConfigureAwait(true);
     }
 
     public async Task RemoveSelectedReferenceAsync()
@@ -1185,14 +1231,26 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
 
     public async Task ConfirmSelectedBasketAsync()
     {
-        if (Line is null || SelectedBasket is null)
+        if (Line is null || SelectedBasket is null || _main.IsFileBusy || IsBusy)
         {
             return;
         }
 
+        var analysis = Line.Analysis;
         var key = SelectedBasket.Key;
-        if (await _main.ConfirmBasketWithWarningAsync(Line.Analysis, key).ConfigureAwait(true))
-            await LoadAsync(key).ConfigureAwait(true);
+        ProgressText = "Confirmando cesta…";
+        try
+        {
+            var confirmed = await _main.ConfirmQuotationBasketAsync(analysis, key).ConfigureAwait(true);
+            ShowBasketSelection(confirmed, key);
+            _main.ShowSavedQuotationItem(confirmed, key);
+            ProgressText = $"Cesta confirmada para {analysis.Line.EffectiveDisplayName}.";
+        }
+        catch
+        {
+            ProgressText = "Falha ao confirmar a cesta.";
+            throw;
+        }
     }
 
     public async Task SetAggregationMethodAsync(QuotationAggregationMethod aggregationMethod)

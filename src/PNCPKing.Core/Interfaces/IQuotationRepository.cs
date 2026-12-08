@@ -56,6 +56,10 @@ public interface IQuotationRepository
         IReadOnlyList<QuotationReference> references,
         CancellationToken cancellationToken = default);
     Task ConfirmBasketAsync(Guid lineId, string basketKey, CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<Guid, string>> ConfirmLatestManualBasketsAsync(
+        QuotationProjectReport report, CancellationToken cancellationToken = default);
+    Task<QuotationManualBasket> AddManualBasketReferenceAsync(
+        Guid lineId, Guid basketId, string referenceId, CancellationToken cancellationToken = default);
     Task<QuotationManualBasket> SaveManualBasketAsync(
         Guid lineId,
         Guid? basketId,
