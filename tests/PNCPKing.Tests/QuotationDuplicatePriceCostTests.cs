@@ -119,7 +119,7 @@ public sealed class QuotationDuplicatePriceCostTests(ITestOutputHelper output)
             var latest = await repo.SaveManualBasketAsync(id, null, "A", i < 100 ? ["a", "b", "c"] : ["a"]);
             if (i == 0) await repo.SaveManualBasketAsync(id, older.Id, "Editada depois", ["b", "c"]);
             await repo.ConfirmBasketAsync(id, i == 99 ? latest.Key : i % 2 == 0 ? older.Key : auto);
-            if (i < 99) expected.Add(id, latest.Key);
+            if (i != 99) expected.Add(id, latest.Key);
             if (i >= 100) warnings.Add(id, latest.Key);
         }
         var foreign = await repo.CreateProjectAsync("Outra cotação");
@@ -134,27 +134,27 @@ public sealed class QuotationDuplicatePriceCostTests(ITestOutputHelper output)
             return Convert.ToInt64(await query.ExecuteScalarAsync());
         }
         var before = await Version();
-        var changes = await factory.Measure("confirmar regulares em 120 itens",
-            () => service.ConfirmLatestManualBasketsAsync(report, false), 1, 1, 99, output, new HashSet<Guid>());
+        var changes = await factory.Measure("confirmar 99 regulares e 10 com ressalva em 120 itens",
+            () => service.ConfirmLatestManualBasketsAsync(report), 1, 1, 109, output, new HashSet<Guid>());
         Assert.Equal(expected.OrderBy(p => p.Key), changes.OrderBy(p => p.Key));
         Assert.Equal(before + 1, await Version());
         report = await service.GetReportAsync(project.Id);
         Assert.All(report.Lines.Where(item => item.LatestManualBasket is null),
             item => Assert.Equal(auto, item.Line.SelectedBasketKey));
         Assert.False((await repo.GetLineAsync(foreign.Id, foreignLine.Id))!.SelectionConfirmed);
-        var accepted = await factory.Measure("confirmar dez ressalvas",
-            () => service.ConfirmLatestManualBasketsAsync(report, true), 1, 1, 10, output);
-        Assert.Equal(warnings.OrderBy(p => p.Key), accepted.OrderBy(p => p.Key));
-        report = await service.GetReportAsync(project.Id);
+        var confirmedWithWarning = report.Lines.Where(item =>
+            item.Line.SelectionConfirmed && item.SelectedBasket is { IsManual: true, IsValid: false })
+            .ToDictionary(item => item.Line.Id, item => item.SelectedBasket!.Key);
+        Assert.Equal(warnings.OrderBy(p => p.Key), confirmedWithWarning.OrderBy(p => p.Key));
         before = await Version();
         Assert.Empty(await factory.Measure("repetir lote",
-            () => service.ConfirmLatestManualBasketsAsync(report, true), 1, 1, 0, output));
+            () => service.ConfirmLatestManualBasketsAsync(report), 1, 1, 0, output));
         Assert.Equal(before, await Version());
 
         var changedLine = expected.Keys.First();
         await repo.SaveManualBasketAsync(changedLine, null, "Nova com ressalva", ["a"]);
         before = await Version();
-        await Assert.ThrowsAsync<System.Data.DBConcurrencyException>(() => service.ConfirmLatestManualBasketsAsync(report, true));
+        await Assert.ThrowsAsync<System.Data.DBConcurrencyException>(() => service.ConfirmLatestManualBasketsAsync(report));
         Assert.Equal(before, await Version());
         Assert.False((await repo.GetLineAsync(project.Id, changedLine))!.SelectionConfirmed);
 
@@ -170,7 +170,7 @@ public sealed class QuotationDuplicatePriceCostTests(ITestOutputHelper output)
             """;
         await query.ExecuteNonQueryAsync();
         before = await Version();
-        await Assert.ThrowsAsync<SqliteException>(() => service.ConfirmLatestManualBasketsAsync(report, true));
+        await Assert.ThrowsAsync<SqliteException>(() => service.ConfirmLatestManualBasketsAsync(report));
         Assert.Equal(before, await Version());
         query.CommandText = "SELECT COUNT(*) FROM attempted_confirmation;";
         Assert.Equal(0L, await query.ExecuteScalarAsync());

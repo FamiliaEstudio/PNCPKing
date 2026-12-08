@@ -1091,8 +1091,10 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         if (ReferenceScope is ReferenceViewScope.EligibleOutsideBasket or ReferenceViewScope.RejectedOrDuplicate)
             ReferenceScope = ReferenceViewScope.InBasket;
         SelectedPrice = VisibleReferences.FirstOrDefault(row => row.Id == priceId);
-        ProgressText = analysis.Line.SelectionConfirmed ? "Preço do PNCP incluído. Cesta confirmada." :
-            "Preço do PNCP incluído. A cesta aguarda confirmação da ressalva.";
+        var message = "Preço do PNCP incluído.";
+        if (analysis.Line.SelectionConfirmed && SelectedBasket?.Key == basketKey)
+            message += SelectedBasket.Source.IsValid ? " Cesta confirmada." : " Cesta confirmada com ressalva.";
+        ProgressText = message;
     }
 
     public async Task AddSearchRowsAsync(IReadOnlyList<ItemSearchDisplayRow> rows)
@@ -1239,12 +1241,7 @@ public sealed class QuotationItemViewModel : ObservableObject, IAsyncDisposable
         ProgressText = "Confirmando cesta…";
         try
         {
-            if (!await _main.ConfirmBasketWithWarningAsync(analysis, key).ConfigureAwait(true))
-            {
-                ProgressText = "Confirmação cancelada.";
-                return;
-            }
-            var confirmed = analysis.WithConfirmedBasket(key);
+            var confirmed = await _main.ConfirmQuotationBasketAsync(analysis, key).ConfigureAwait(true);
             ShowBasketSelection(confirmed, key);
             _main.ShowSavedQuotationItem(confirmed, key);
             ProgressText = $"Cesta confirmada para {analysis.Line.EffectiveDisplayName}.";

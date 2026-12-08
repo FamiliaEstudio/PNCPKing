@@ -4,8 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -182,7 +180,7 @@ internal static partial class Program
         try
         {
             await item.LoadAsync(last.Key);
-            // Keep three equal effective prices so no warning is expected.
+            // Keep three equal effective prices to check the median after conversion.
             foreach (var reference in item.VisibleReferences.ToArray())
                 await repository.SetManualBasketPriceDivisorAsync(last.Id, reference.Id, 3m);
             await item.LoadAsync(last.Key);
@@ -212,41 +210,18 @@ internal static partial class Program
             await item.SaveInternetDraftAsync(draft);
             Require((await repository.GetLineAsync(project.Id, lineId))!.SelectedBasketKey == last.Key,
                 "Salvar rascunho alterou a cesta confirmada.");
-            await RespondToBasketWarningAsync(true, () => item.CompleteInternetDraftAsync(draft, null, "Internet"));
+            await item.CompleteInternetDraftAsync(draft, null, "Internet");
             savedLine = (await repository.GetLineAsync(project.Id, lineId))!;
             Require(savedLine.SelectionConfirmed && savedLine.SelectedBasketKey == item.SelectedBasket!.Key &&
                     savedLine.SelectedBasketKey != last.Key, "Concluir preço da internet não confirmou sua cesta.");
             var incomplete = await quotations.CreateManualBasketAsync(lineId, "Com ressalva", ["p1"]);
-            await RespondToBasketWarningAsync(false, () => Reload(incomplete.Key));
-            Require(!(await repository.GetLineAsync(project.Id, lineId))!.SelectionConfirmed, "Recusar ressalva confirmou a cesta.");
-            await RespondToBasketWarningAsync(true, () => Reload(incomplete.Key));
+            await Reload(incomplete.Key);
             savedLine = (await new SqliteQuotationRepository(databasePath).GetLineAsync(project.Id, lineId))!;
-            Require(savedLine.SelectionConfirmed && savedLine.SelectedBasketKey == incomplete.Key, "Aceitar ressalva não persistiu a escolha.");
+            Require(savedLine.SelectionConfirmed && savedLine.SelectedBasketKey == incomplete.Key &&
+                    main.SelectedQuotationBasket?.Source.IsValid == false,
+                "Salvar a cesta manual deve confirmar a escolha e manter a ressalva visível.");
         }
         finally { await item.DisposeAsync(); }
     }
 
-    private static async Task RespondToBasketWarningAsync(bool accept, Func<Task> action)
-    {
-        var answered = false;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
-        timer.Tick += (_, _) => EnumThreadWindows(GetCurrentThreadId(), (handle, _) =>
-        {
-            var title = new StringBuilder(256);
-            GetWindowText(handle, title, title.Capacity);
-            if (title.ToString() != "Confirmar cesta manual com ressalva") return true;
-            answered = true;
-            PostMessage(handle, 0x0111, new IntPtr(accept ? 6 : 7), IntPtr.Zero);
-            return false;
-        }, IntPtr.Zero);
-        timer.Start();
-        try { await action().WaitAsync(TimeSpan.FromSeconds(10)); Require(answered, "A ressalva não foi apresentada."); }
-        finally { timer.Stop(); }
-    }
-
-    private delegate bool ThreadWindowCallback(IntPtr window, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint threadId, ThreadWindowCallback callback, IntPtr parameter);
-    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int count);
-    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }

@@ -1041,7 +1041,7 @@ public sealed partial class SqliteQuotationRepository : IQuotationRepository, IQ
     }
 
     public async Task<IReadOnlyDictionary<Guid, string>> ConfirmLatestManualBasketsAsync(
-        QuotationProjectReport report, bool includeWarnings, CancellationToken cancellationToken = default)
+        QuotationProjectReport report, CancellationToken cancellationToken = default)
     {
         var lines = report.Lines.ToDictionary(item => item.Line.Id);
         var changes = new Dictionary<Guid, string>();
@@ -1053,7 +1053,7 @@ public sealed partial class SqliteQuotationRepository : IQuotationRepository, IQ
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$project", report.Project.Id.ToString("N"));
         // Manual edits touch the project timestamp. Individual confirmations only change the line.
-        // Check both in the same transaction so a warning accepted for an old basket cannot be reused.
+        // Check both in the same transaction so the latest basket and selection are still current.
         command.CommandText = """
             SELECT p.updated_at, l.id, l.selected_basket_key, l.selection_confirmed
               FROM quotation_projects p LEFT JOIN quotation_lines l ON l.project_id = p.id
@@ -1074,7 +1074,7 @@ public sealed partial class SqliteQuotationRepository : IQuotationRepository, IQ
                     item.Line.SelectionConfirmed != reader.GetBoolean(3))
                     throw new System.Data.DBConcurrencyException("A seleção de cestas mudou desde o carregamento.");
                 count++;
-                if (item.NeedsLatestManualConfirmation && item.LatestManualBasket is { } basket && (basket.IsValid || includeWarnings))
+                if (item.NeedsLatestManualConfirmation && item.LatestManualBasket is { } basket)
                     changes.Add(id, basket.Key);
             } while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
             if (count != lines.Count)

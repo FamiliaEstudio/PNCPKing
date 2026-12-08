@@ -33,7 +33,7 @@ internal static partial class Program
                 {
                     Id = $"p{i}", LineId = lineId, ContractId = $"11222333000181-1-{i:D6}/2026",
                     ItemNumber = 1, ResultSequence = 1, SupplierName = "Fornecedor " + i,
-                    ItemDescription = description, ItemUnit = "un", UnitPrice = 10, ResultDate = new(2026, 11, 1)
+                    ItemDescription = description, ItemUnit = "un", UnitPrice = i == 4 ? 100m : 10m, ResultDate = new(2026, 11, 1)
                 }).ToArray();
                 await repo.SaveSampleAsync(project.Id, lineId, new(description, 1, "un", null, null), prices);
                 return lineId;
@@ -138,7 +138,7 @@ internal static partial class Program
                 item.ReferenceScope = ReferenceViewScope.EligibleOutsideBasket;
                 await item.SetReferenceMembershipAsync(item.VisibleReferences.Single(p => p.Id == "p4"), true);
                 var reopened = (await service.GetAnalysisAsync(project.Id, second))!;
-                Require(reopened.Line.SelectionConfirmed && reopened.SelectedBasket?.Key == manual.Key &&
+                Require(reopened.Line.SelectionConfirmed && reopened.SelectedBasket is { IsValid: false } && reopened.SelectedBasket.Key == manual.Key &&
                         reopened.SelectedBasket.References.Any(p => p.Id == "p4") &&
                         item.SelectedPrice is { Id: "p4", IsInSelectedBasket: true } &&
                         main.SelectedQuotationBasket?.Key == manual.Key &&
@@ -148,7 +148,7 @@ internal static partial class Program
                 main.QuotationReferenceScope = ReferenceViewScope.EligibleOutsideBasket;
                 await main.SetQuotationReferenceMembershipAsync(main.VisibleQuotationReferences.Single(p => p.Id == "p4"), true);
                 reopened = (await service.GetAnalysisAsync(project.Id, second))!;
-                Require(reopened.Line.SelectionConfirmed && reopened.SelectedBasket is { IsManual: true } copy &&
+                Require(reopened.Line.SelectionConfirmed && reopened.SelectedBasket is { IsManual: true, IsValid: false } copy &&
                         copy.Key != manual.Key && copy.References.Any(p => p.Id == "p4") &&
                         main.SelectedQuotationBasket?.Key == copy.Key &&
                         main.SelectedVisibleQuotationReference is { Id: "p4", IsInSelectedBasket: true },
@@ -163,7 +163,7 @@ internal static partial class Program
                 bulk.Execute(null);
                 await bulk.ExecutionTask!;
                 Require(connections.OpenCount == 1 && ReferenceEquals(untouched, main.QuotationLines.Single(row => row.Line.Id == first)) &&
-                        main.SelectedQuotationBasket?.Key == reopened.SelectedBasket!.Key &&
+                        main.SelectedQuotationBasket?.Key == reopened.SelectedBasket!.Key && main.StatusText.Contains("1 com ressalva") &&
                         (await repo.GetLineAsync(project.Id, second))?.SelectedBasketKey == reopened.SelectedBasket.Key,
                     "O botão em lote deve atualizar as escolhas na tela e no banco com uma conexão.");
             }

@@ -1965,12 +1965,8 @@ public sealed partial class MainViewModel
         StatusText = "Confirmando cesta…";
         try
         {
-            if (!await ConfirmBasketWithWarningAsync(line.Analysis, basket.Key).ConfigureAwait(true))
-            {
-                StatusText = "Confirmação cancelada.";
-                return;
-            }
-            ShowSavedQuotationItem(line.Analysis.WithConfirmedBasket(basket.Key), basket.Key);
+            var confirmed = await ConfirmQuotationBasketAsync(line.Analysis, basket.Key).ConfigureAwait(true);
+            ShowSavedQuotationItem(confirmed, basket.Key);
             StatusText = $"Cesta confirmada para {line.Line.EffectiveDisplayName}.";
         }
         catch (Exception exception)
@@ -1991,46 +1987,27 @@ public sealed partial class MainViewModel
         {
             for (var attempt = 0; ; attempt++)
             {
-                var pending = report.Lines.Where(item => item.NeedsLatestManualConfirmation).ToArray();
-                var warnings = pending.Where(item => !item.LatestManualBasket!.IsValid).ToArray();
-                var includeWarnings = false;
-                if (warnings.Length > 0)
-                {
-                    var examples = string.Join("\n", warnings.Take(5).Select(item =>
-                        $"{item.Line.EffectiveDisplayName} — {item.LatestManualBasket!.ValidationMessage}"));
-                    if (warnings.Length > 5) examples += $"\nE mais {warnings.Length - 5:N0} item(ns) com ressalva.";
-                    var answer = MessageBox.Show(
-                        $"{warnings.Length:N0} cesta(s) têm ressalva.\n\n{examples}\n\n" +
-                        "Sim confirma também essas cestas. Não confirma somente as regulares. Cancelar encerra a operação.",
-                        "Confirmar últimas cestas manuais", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning,
-                        MessageBoxResult.Cancel);
-                    if (answer == MessageBoxResult.Cancel)
-                    {
-                        StatusText = "Confirmação em lote cancelada.";
-                        return;
-                    }
-                    includeWarnings = answer == MessageBoxResult.Yes;
-                }
                 try
                 {
-                    var changed = await Task.Run(() => _quotationService.ConfirmLatestManualBasketsAsync(report, includeWarnings));
+                    var changed = await Task.Run(() => _quotationService.ConfirmLatestManualBasketsAsync(report));
                     if (SelectedQuotationProject?.Id != projectId) return;
+                    var withWarning = 0;
                     if (changed.Count > 0)
                     {
-                        var updates = pending.Where(item => changed.ContainsKey(item.Line.Id))
+                        var updates = report.Lines.Where(item => changed.ContainsKey(item.Line.Id))
                             .ToDictionary(item => item.Line.Id, item => item.WithConfirmedBasket(changed[item.Line.Id]));
+                        withWarning = updates.Values.Count(item => item.LatestManualBasket is { IsValid: false });
                         ApplyQuotationBasketChanges(projectId, updates);
                     }
                     var withoutManual = report.Lines.Count(item => item.LatestManualBasket is null);
-                    StatusText = $"{changed.Count:N0} cesta(s) confirmada(s) · " +
-                        $"{report.Lines.Count - withoutManual - pending.Length:N0} já confirmada(s) · " +
-                        $"{withoutManual:N0} item(ns) sem cesta manual · " +
-                        $"{(includeWarnings ? 0 : warnings.Length):N0} ressalva(s) pendente(s).";
+                    StatusText = $"{changed.Count:N0} cesta(s) confirmada(s), {withWarning:N0} com ressalva · " +
+                        $"{report.Lines.Count - withoutManual - changed.Count:N0} já confirmada(s) · " +
+                        $"{withoutManual:N0} item(ns) sem cesta manual.";
                     return;
                 }
                 catch (System.Data.DBConcurrencyException) when (attempt == 0)
                 {
-                    // An edit since the preview may have changed which basket needs consent.
+                    // A concurrent edit may have changed the latest manual basket.
                     report = await Task.Run(() => _quotationService.GetReportAsync(projectId));
                     if (SelectedQuotationProject?.Id != projectId) return;
                     ApplyQuotationReport(report, SelectedQuotationLine?.Line.Id);
@@ -2091,17 +2068,10 @@ public sealed partial class MainViewModel
         NotifyCommands();
     }
 
-    internal async Task<bool> ConfirmBasketWithWarningAsync(QuotationLineAnalysis analysis, string basketKey)
+    internal async Task<QuotationLineAnalysis> ConfirmQuotationBasketAsync(QuotationLineAnalysis analysis, string basketKey)
     {
-        var basket = analysis.Baskets.FirstOrDefault(value => value.Key == basketKey);
-        if (basket is null) return false;
-        if (basket.IsManual && !basket.IsValid &&
-            MessageBox.Show($"{basket.ValidationMessage}\n\n" +
-                "A cesta poderá ser exportada, e a planilha registrará esta ressalva. Deseja confirmar?",
-                "Confirmar cesta manual com ressalva", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-            return false;
-        await Task.Run(() => _quotationService.ConfirmBasketAsync(analysis, basketKey)).ConfigureAwait(true);
-        return true;
+        await Task.Run(() => _quotationService.ConfirmBasketAsync(analysis, basketKey)).ConfigureAwait(false);
+        return analysis.WithConfirmedBasket(basketKey);
     }
 
     internal async Task<QuotationLineAnalysis?> ConfirmManualBasketAfterSaveAsync(
@@ -2109,10 +2079,7 @@ public sealed partial class MainViewModel
     {
         var analysis = savedAnalysis ?? await _quotationService.GetAnalysisAsync(projectId, lineId).ConfigureAwait(true);
         if (analysis?.Baskets.FirstOrDefault(value => value.Key == basketKey) is { IsManual: true })
-        {
-            if (await ConfirmBasketWithWarningAsync(analysis, basketKey).ConfigureAwait(true))
-                analysis = analysis.WithConfirmedBasket(basketKey);
-        }
+            return await ConfirmQuotationBasketAsync(analysis, basketKey).ConfigureAwait(false);
         return analysis;
     }
 

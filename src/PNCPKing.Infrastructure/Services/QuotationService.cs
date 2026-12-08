@@ -416,8 +416,8 @@ public sealed class QuotationService(
     }
 
     public Task<IReadOnlyDictionary<Guid, string>> ConfirmLatestManualBasketsAsync(
-        QuotationProjectReport report, bool includeWarnings, CancellationToken cancellationToken = default) =>
-        repository.ConfirmLatestManualBasketsAsync(report, includeWarnings, cancellationToken);
+        QuotationProjectReport report, CancellationToken cancellationToken = default) =>
+        repository.ConfirmLatestManualBasketsAsync(report, cancellationToken);
 
     public Task UpdateWeightsAsync(
         Guid lineId,
